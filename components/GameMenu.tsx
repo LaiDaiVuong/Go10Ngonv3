@@ -17,6 +17,19 @@ const BubbleIconSVG = () => (
   </svg>
 );
 
+const StarfighterIconSVG = () => (
+  <svg viewBox="0 0 100 100" className="w-16 h-16 drop-shadow-[0_0_12px_rgba(34,211,238,0.65)]">
+    <polygon points="50,10 62,48 92,70 86,80 58,68 54,84 46,84 42,68 14,80 8,70 38,48" fill="#e2e8f0" />
+    <polygon points="50,10 56,48 44,48" fill="#ffffff" />
+    <polygon points="38,48 14,80 28,74 42,58" fill="#334155" />
+    <polygon points="62,48 86,80 72,74 58,58" fill="#334155" />
+    <ellipse cx="50" cy="44" rx="5.5" ry="11" fill="#06b6d4" />
+    <line x1="16" y1="62" x2="16" y2="75" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" />
+    <line x1="84" y1="62" x2="84" y2="75" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" />
+    <polygon points="44,84 50,96 56,84" fill="#f59e0b" />
+  </svg>
+);
+
 const GameMenu: React.FC<GameMenuProps> = ({ onSelectGame, onBack }) => {
   return (
     <div className="flex flex-col items-center justify-center h-full bg-slate-50 p-6 overflow-y-auto">
@@ -26,17 +39,19 @@ const GameMenu: React.FC<GameMenuProps> = ({ onSelectGame, onBack }) => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6 max-w-[90rem] w-full px-4">
-        {/* Game 1: Rain Words */}
+        {/* Game 1: HyperWarp 3D Starfighter (Replaces Word Rain) */}
         <button 
           onClick={() => onSelectGame('rain')}
-          className="group relative bg-white hover:bg-blue-50 border-4 border-slate-100 hover:border-blue-400 rounded-3xl p-5 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-64 justify-between"
+          className="group relative bg-[#0b1120] hover:bg-[#111c33] border-4 border-cyan-500/70 hover:border-amber-400 rounded-3xl p-5 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-64 justify-between overflow-hidden"
         >
-          <div className="mt-2 text-6xl group-hover:scale-110 transition-transform">🌧️</div>
-          <div>
-            <h3 className="text-xl font-bold text-slate-800 group-hover:text-blue-600 mb-1">Mưa Từ Vựng</h3>
-            <p className="text-slate-500 text-xs">Gõ nhanh các từ trước khi chúng rơi xuống đất.</p>
+          <div className="mt-2 group-hover:scale-110 transition-transform">
+            <StarfighterIconSVG />
           </div>
-          <span className="w-full py-2 bg-blue-100 text-blue-600 rounded-xl text-sm font-bold">Chơi Ngay ➡</span>
+          <div>
+            <h3 className="text-xl font-bold text-cyan-300 group-hover:text-amber-300 mb-1">Chiến Cơ Không Gian 3D</h3>
+            <p className="text-slate-300 text-xs">Khóa mục tiêu 3D, bắn hạ kẻ địch từ mọi hướng, đấu Boss &amp; Overdrive.</p>
+          </div>
+          <span className="w-full py-2 bg-cyan-500 group-hover:bg-amber-400 text-slate-950 rounded-xl text-sm font-bold transition-colors">Khởi Hành 3D ➡</span>
         </button>
 
         {/* Game 2: Space Shooter */}
