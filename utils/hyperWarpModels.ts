@@ -30,16 +30,16 @@ export function createHullTexture(maxAnisotropy: number): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Brushed titanium base
+  // Sleek stealth titanium base (low glare)
   const grad = ctx.createLinearGradient(0, 0, 512, 512);
-  grad.addColorStop(0, '#dbe4f0');
-  grad.addColorStop(0.5, '#b6c6db');
-  grad.addColorStop(1, '#94a8c4');
+  grad.addColorStop(0, '#7c8fa8');
+  grad.addColorStop(0.5, '#5b6d85');
+  grad.addColorStop(1, '#43536b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle brushed streaks
-  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
   ctx.lineWidth = 1;
   for (let y = 0; y < 512; y += 3) {
     ctx.beginPath();
@@ -49,7 +49,7 @@ export function createHullTexture(maxAnisotropy: number): THREE.CanvasTexture {
   }
 
   // Tech panel seams
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
   ctx.lineWidth = 2;
   for (let i = 64; i < 512; i += 64) {
     ctx.beginPath();
@@ -63,7 +63,7 @@ export function createHullTexture(maxAnisotropy: number): THREE.CanvasTexture {
   }
 
   // Subtle aerospace accent stripes
-  ctx.fillStyle = 'rgba(6, 182, 212, 0.38)';
+  ctx.fillStyle = 'rgba(6, 182, 212, 0.24)';
   ctx.fillRect(0, 240, 512, 16);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -83,24 +83,24 @@ export function createAsteroidTexture(maxAnisotropy: number): THREE.CanvasTextur
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#3b3744';
+  ctx.fillStyle = '#6c6480';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Mineral mottling & craters
+  // Mineral mottling & craters (brighter for space readability)
   for (let i = 0; i < 220; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 256;
     const r = 3 + Math.random() * 14;
-    const shade = Math.floor(38 + Math.random() * 52);
-    ctx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade + 6})`;
+    const shade = Math.floor(88 + Math.random() * 68);
+    ctx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade + 8})`;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Glowing mineral veins
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+  ctx.lineWidth = 2.5;
   for (let i = 0; i < 14; i++) {
     let x = Math.random() * 256;
     let y = Math.random() * 256;
@@ -133,46 +133,46 @@ export function createStarfighterModel(
 
   const hullMat = new THREE.MeshStandardMaterial({
     map: hullTex,
-    color: 0xe2ecfa,
-    metalness: 0.78,
-    roughness: 0.24,
+    color: 0x8ea3bd,
+    metalness: 0.58,
+    roughness: 0.44,
   });
 
   const darkArmorMat = new THREE.MeshStandardMaterial({
-    color: 0x162033,
-    metalness: 0.45,
-    roughness: 0.6, // >= 0.25 roughness delta vs hullMat
+    color: 0x111827,
+    metalness: 0.38,
+    roughness: 0.72,
   });
 
   const cannonMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    metalness: 0.88,
-    roughness: 0.2,
+    color: 0x263244,
+    metalness: 0.75,
+    roughness: 0.36,
   });
 
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b1f3a,
-    metalness: 0.2,
-    roughness: 0.08,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    emissive: 0x063b52,
-    emissiveIntensity: 0.35,
+    color: 0x09192e,
+    metalness: 0.18,
+    roughness: 0.14,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.14,
+    emissive: 0x062d40,
+    emissiveIntensity: 0.2,
   });
 
   const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x22d3ee,
+    color: 0x0891b2,
     emissive: 0x06b6d4,
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 0.85,
     metalness: 0.3,
-    roughness: 0.2,
+    roughness: 0.32,
   });
 
   const thrusterCoreMat = new THREE.MeshStandardMaterial({
-    color: 0x7dd3fc,
-    emissive: 0x38bdf8,
-    emissiveIntensity: 3.0,
-    roughness: 0.1,
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 1.15,
+    roughness: 0.22,
   });
 
   // 1. Primary aerodynamic fuselage (ExtrudeGeometry with bevels)
@@ -316,9 +316,9 @@ export function createStarfighterModel(
   plumeGeo.translate(0, 0, 0.72);
 
   const plumeMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: 0x0ea5e9,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.45,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -401,23 +401,23 @@ export function createAsteroidModel(
 
   const rockMat = new THREE.MeshStandardMaterial({
     map: rockTex,
-    color: 0x6b6378,
-    roughness: 0.88,
-    metalness: 0.18,
-    emissive: 0x2a1408,
-    emissiveIntensity: 0.35,
+    color: 0xb2a8c9,
+    roughness: 0.72,
+    metalness: 0.16,
+    emissive: 0x4d2a12,
+    emissiveIntensity: 0.65,
   });
 
   const coreMesh = new THREE.Mesh(geo, rockMat);
   group.add(coreMesh);
 
-  // 4 Glowing crystalline ore shards protruding from surface (roughness delta >= 0.65)
+  // 4 Glowing crystalline ore shards protruding from surface (roughness delta >= 0.55)
   const crystalMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 1.5,
+    color: 0xfde047,
+    emissive: 0xfbbf24,
+    emissiveIntensity: 1.75,
     roughness: 0.18,
-    metalness: 0.65,
+    metalness: 0.55,
   });
 
   const crystalGeo = new THREE.OctahedronGeometry(0.32 * scale, 0);
@@ -451,19 +451,19 @@ export function createPlasmaMineModel(): TargetVisualRig {
   const group = new THREE.Group();
 
   const coreMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    metalness: 0.85,
-    roughness: 0.25,
-    emissive: 0x450a0a,
-    emissiveIntensity: 0.6,
+    color: 0x64748b,
+    metalness: 0.58,
+    roughness: 0.32,
+    emissive: 0x9f1239,
+    emissiveIntensity: 0.95,
   });
 
   const glowMat = new THREE.MeshStandardMaterial({
-    color: 0xf43f5e,
-    emissive: 0xe11d48,
-    emissiveIntensity: 2.3,
+    color: 0xfb7185,
+    emissive: 0xf43f5e,
+    emissiveIntensity: 2.15,
     roughness: 0.2,
-    metalness: 0.3,
+    metalness: 0.25,
   });
 
   const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 1), coreMat);
@@ -510,19 +510,19 @@ export function createEscortCruiserModel(hullTex: THREE.CanvasTexture): TargetVi
 
   const armorMat = new THREE.MeshStandardMaterial({
     map: hullTex,
-    color: 0x334155,
-    metalness: 0.82,
-    roughness: 0.28,
-    emissive: 0x0f172a,
-    emissiveIntensity: 0.3,
+    color: 0x8699b5,
+    metalness: 0.56,
+    roughness: 0.34,
+    emissive: 0x3b1d6e,
+    emissiveIntensity: 0.68,
   });
 
   const trimMat = new THREE.MeshStandardMaterial({
-    color: 0xa855f7,
-    emissive: 0x9333ea,
-    emissiveIntensity: 2.2,
+    color: 0xd8b4fe,
+    emissive: 0xc084fc,
+    emissiveIntensity: 2.05,
     roughness: 0.18,
-    metalness: 0.4,
+    metalness: 0.32,
   });
 
   // Main angular chassis
@@ -578,27 +578,27 @@ export function createBossDreadnoughtModel(
 
   const hullMat = new THREE.MeshStandardMaterial({
     map: hullTex,
-    color: 0x1e1b2e,
-    metalness: 0.88,
-    roughness: 0.24,
-    emissive: 0x1a0812,
-    emissiveIntensity: 0.35,
+    color: 0x726791,
+    metalness: 0.58,
+    roughness: 0.32,
+    emissive: 0x4c1d32,
+    emissiveIntensity: 0.72,
   });
 
   const coreMat = new THREE.MeshStandardMaterial({
-    color: 0xff4d4d,
-    emissive: 0xef4444,
-    emissiveIntensity: 2.8,
-    roughness: 0.12,
-    metalness: 0.25,
+    color: 0xff6b6b,
+    emissive: 0xf87171,
+    emissiveIntensity: 2.2,
+    roughness: 0.14,
+    metalness: 0.22,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0xd97706,
-    emissiveIntensity: 2.0,
+    color: 0xfcd34d,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.8,
     roughness: 0.22,
-    metalness: 0.5,
+    metalness: 0.42,
   });
 
   // Central unstable reactor core
@@ -623,9 +623,9 @@ export function createBossDreadnoughtModel(
   chargeRing.position.z = 2.1;
   group.add(chargeRing);
 
-  // Detachable radial armor plates (one blows off per word completed!)
+  // Detachable radial armor plates (one blows off per word completed! Supports 2-HP Boss in Very Easy)
   const armorPlates: THREE.Object3D[] = [];
-  const plateCount = Math.max(4, Math.min(6, armorCount));
+  const plateCount = Math.max(2, Math.min(6, armorCount));
   const plateGeo = new THREE.BoxGeometry(1.7, 0.95, 1.35);
   const trimGeo = new THREE.BoxGeometry(1.78, 0.14, 0.25);
 
@@ -650,6 +650,83 @@ export function createBossDreadnoughtModel(
     spinParts: [core, innerRing, outerRing],
     armorPlates,
     chargeRing,
+  };
+}
+
+/**
+ * Composite 7-part Boss Homing Missile oriented along +Z (nose forward)
+ * Launched from the Boss's left & right flanks before curving toward the starfighter
+ */
+export function createBossMissileModel(): TargetVisualRig {
+  const group = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.6,
+    roughness: 0.28,
+    emissive: 0x9f1239,
+    emissiveIntensity: 0.72,
+  });
+
+  const warheadMat = new THREE.MeshStandardMaterial({
+    color: 0xfb923c,
+    emissive: 0xef4444,
+    emissiveIntensity: 2.1,
+    roughness: 0.18,
+    metalness: 0.25,
+  });
+
+  const finMat = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xe11d48,
+    emissiveIntensity: 1.35,
+    roughness: 0.26,
+    metalness: 0.45,
+  });
+
+  // Main cylindrical fuselage along Z
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 1.85, 10), bodyMat);
+  body.rotation.x = Math.PI / 2;
+  group.add(body);
+
+  // Sharp glowing nose warhead pointing +Z
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 10), warheadMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 1.32;
+  group.add(nose);
+
+  // Glowing warning band near warhead
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.055, 8, 16), warheadMat);
+  band.position.z = 0.75;
+  group.add(band);
+
+  // 4 Cruciform tail stabilizer fins
+  const finGeo = new THREE.BoxGeometry(0.06, 0.76, 0.62);
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Mesh(finGeo, finMat);
+    const angle = (i * Math.PI) / 2 + Math.PI / 4;
+    fin.position.set(Math.cos(angle) * 0.32, Math.sin(angle) * 0.32, -0.68);
+    fin.rotation.z = angle + Math.PI / 2;
+    group.add(fin);
+  }
+
+  // Rear plasma thruster exhaust flame pointing -Z
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0xfdba74,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.35, 8), flameMat);
+  flame.rotation.x = -Math.PI / 2;
+  flame.position.z = -1.55;
+  group.add(flame);
+
+  return {
+    group,
+    hitFlashMaterials: [bodyMat, warheadMat, finMat],
+    spinParts: [flame],
   };
 }
 
@@ -703,18 +780,21 @@ export function createTargetLockReticle(): THREE.Group {
 
 export interface SupernovaRig {
   group: THREE.Group;
-  // Phase 1: Implosion charge-up
+  // Phase 1: Launched singularity core + imploding containment rings
   chargeCore: THREE.Mesh;
+  chargeHalo: THREE.Mesh;
   chargeRingA: THREE.Mesh;
   chargeRingB: THREE.Mesh;
-  // Phase 2 & 3: Multi-layer Supernova detonation
+  // Phase 2 & 3: Multi-layer 3D Supernova fireball + shockwaves + aftershock
   coreFlash: THREE.Mesh;
+  innerFireball: THREE.Mesh;
   plasmaShell: THREE.Mesh;
   ionDome: THREE.Mesh;
   outerHalo: THREE.Mesh;
   ringPrimary: THREE.Mesh;
   ringSecondary: THREE.Mesh;
   ringTertiary: THREE.Mesh;
+  ringAftershock: THREE.Mesh;
   rayGroup: THREE.Group;
   rayMat: THREE.MeshBasicMaterial;
   reset: () => void;
@@ -723,35 +803,48 @@ export interface SupernovaRig {
 
 /**
  * Multi-stage 3D Supernova Ultimate Detonation Rig
- * Zero allocations during runtime — reused across activations and cleanly disposed on unmount
+ * All blast spheres use DoubleSide so they remain blazingly visible from any distance/angle.
+ * Zero allocations during runtime — reused across activations and cleanly disposed on unmount.
  */
 export function createSupernovaRig(): SupernovaRig {
   const group = new THREE.Group();
   group.visible = false;
 
-  // --- Phase 1: Singularity Implosion ---
-  const chargeCoreGeo = new THREE.IcosahedronGeometry(0.95, 2);
+  // --- Phase 1: Launched Singularity Core + Implosion Rings ---
+  const chargeCoreGeo = new THREE.IcosahedronGeometry(1.15, 2);
   const chargeCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xe0f2fe,
+    color: 0xffffff,
     transparent: true,
-    opacity: 0.95,
+    opacity: 1.0,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
   const chargeCore = new THREE.Mesh(chargeCoreGeo, chargeCoreMat);
 
-  const chargeRingGeo = new THREE.TorusGeometry(1.0, 0.045, 8, 48);
+  const chargeHaloGeo = new THREE.SphereGeometry(1.8, 20, 16);
+  const chargeHaloMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const chargeHalo = new THREE.Mesh(chargeHaloGeo, chargeHaloMat);
+
+  const chargeRingGeo = new THREE.TorusGeometry(1.0, 0.065, 10, 56);
   const chargeRingAMat = new THREE.MeshBasicMaterial({
     color: 0x22d3ee,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.96,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const chargeRingBMat = new THREE.MeshBasicMaterial({
     color: 0xfbbf24,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.96,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -759,22 +852,34 @@ export function createSupernovaRig(): SupernovaRig {
   const chargeRingB = new THREE.Mesh(chargeRingGeo, chargeRingBMat);
   chargeRingB.rotation.x = Math.PI / 2;
 
-  // --- Phase 2 & 3: Multi-Layer Fireball + Ion Wavefront ---
-  const coreFlashGeo = new THREE.SphereGeometry(1.0, 24, 18);
+  // --- Phase 2 & 3: Multi-Layer Nuclear Fireball + Ion Wavefront (calibrated rich colors, low glare) ---
+  const coreFlashGeo = new THREE.SphereGeometry(1.0, 26, 20);
   const coreFlashMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
+    color: 0xfff0c2,
     transparent: true,
-    opacity: 1.0,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
   const coreFlash = new THREE.Mesh(coreFlashGeo, coreFlashMat);
 
+  const innerFireballGeo = new THREE.IcosahedronGeometry(1.0, 2);
+  const innerFireballMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const innerFireball = new THREE.Mesh(innerFireballGeo, innerFireballMat);
+
   const plasmaShellGeo = new THREE.IcosahedronGeometry(1.0, 2);
   const plasmaShellMat = new THREE.MeshBasicMaterial({
-    color: 0xff9f1c,
+    color: 0xea580c,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.65,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     depthWrite: false,
@@ -783,10 +888,10 @@ export function createSupernovaRig(): SupernovaRig {
 
   const ionDomeGeo = new THREE.IcosahedronGeometry(1.0, 2);
   const ionDomeMat = new THREE.MeshBasicMaterial({
-    color: 0x22d3ee,
+    color: 0x06b6d4,
     wireframe: true,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.52,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -794,61 +899,71 @@ export function createSupernovaRig(): SupernovaRig {
 
   const outerHaloGeo = new THREE.SphereGeometry(1.0, 24, 18);
   const outerHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xe879f9,
+    color: 0xc026d3,
     transparent: true,
-    opacity: 0.4,
+    opacity: 0.3,
     blending: THREE.AdditiveBlending,
-    side: THREE.BackSide,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
   const outerHalo = new THREE.Mesh(outerHaloGeo, outerHaloMat);
 
-  // --- 3 Orthogonal Colossal Shockwave Rings ---
-  const ringPrimaryGeo = new THREE.TorusGeometry(1.0, 0.068, 12, 64);
+  // --- 4 Colossal Multi-Axis Shockwave Rings (including delayed aftershock ring) ---
+  const ringPrimaryGeo = new THREE.TorusGeometry(1.0, 0.085, 14, 72);
   const ringPrimaryMat = new THREE.MeshBasicMaterial({
-    color: 0xfbbf24,
+    color: 0xf59e0b,
     transparent: true,
-    opacity: 0.98,
+    opacity: 0.78,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const ringPrimary = new THREE.Mesh(ringPrimaryGeo, ringPrimaryMat);
 
-  const ringSecondaryGeo = new THREE.TorusGeometry(1.0, 0.052, 10, 64);
+  const ringSecondaryGeo = new THREE.TorusGeometry(1.0, 0.065, 12, 72);
   const ringSecondaryMat = new THREE.MeshBasicMaterial({
-    color: 0x22d3ee,
+    color: 0x06b6d4,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const ringSecondary = new THREE.Mesh(ringSecondaryGeo, ringSecondaryMat);
 
-  const ringTertiaryGeo = new THREE.TorusGeometry(1.0, 0.044, 10, 64);
+  const ringTertiaryGeo = new THREE.TorusGeometry(1.0, 0.058, 12, 72);
   const ringTertiaryMat = new THREE.MeshBasicMaterial({
-    color: 0xf43f5e,
+    color: 0xe11d48,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.68,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const ringTertiary = new THREE.Mesh(ringTertiaryGeo, ringTertiaryMat);
 
-  // --- 14 Radial Supernova Plasma Light Rays (Fibonacci sphere distribution) ---
+  const ringAftershockGeo = new THREE.TorusGeometry(1.0, 0.075, 12, 72);
+  const ringAftershockMat = new THREE.MeshBasicMaterial({
+    color: 0xbae6fd,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const ringAftershock = new THREE.Mesh(ringAftershockGeo, ringAftershockMat);
+
+  // --- 24 Blazing Radial Supernova Star-Burst Light Beams ---
   const rayGroup = new THREE.Group();
-  const rayGeo = new THREE.ConeGeometry(0.14, 1.0, 6, 1, true);
-  // Shift cone so its base starts at origin and tip radiates outward along +Y
+  const rayGeo = new THREE.ConeGeometry(0.11, 1.0, 6, 1, true);
+  // Shift cone so base starts at blast center and needle tip shoots outward along +Y
   rayGeo.translate(0, 0.5, 0);
   const rayMat = new THREE.MeshBasicMaterial({
-    color: 0xfff3c4,
+    color: 0xfde68a,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.66,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
 
-  const rayCount = 14;
+  const rayCount = 24;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   const upVec = new THREE.Vector3(0, 1, 0);
   const dirVec = new THREE.Vector3();
@@ -861,38 +976,43 @@ export function createSupernovaRig(): SupernovaRig {
 
     const rayMesh = new THREE.Mesh(rayGeo, rayMat);
     rayMesh.quaternion.setFromUnitVectors(upVec, dirVec);
-    // Slight per-ray length variety for organic star-burst silhouette
-    const lengthFactor = 0.78 + (i % 3) * 0.24;
+    const lengthFactor = 0.72 + (i % 4) * 0.22;
     rayMesh.scale.set(1, lengthFactor, 1);
     rayGroup.add(rayMesh);
   }
 
   group.add(
     chargeCore,
+    chargeHalo,
     chargeRingA,
     chargeRingB,
     coreFlash,
+    innerFireball,
     plasmaShell,
     ionDome,
     outerHalo,
     ringPrimary,
     ringSecondary,
     ringTertiary,
+    ringAftershock,
     rayGroup
   );
 
   const reset = () => {
     group.visible = false;
     chargeCore.visible = false;
+    chargeHalo.visible = false;
     chargeRingA.visible = false;
     chargeRingB.visible = false;
     coreFlash.visible = false;
+    innerFireball.visible = false;
     plasmaShell.visible = false;
     ionDome.visible = false;
     outerHalo.visible = false;
     ringPrimary.visible = false;
     ringSecondary.visible = false;
     ringTertiary.visible = false;
+    ringAftershock.visible = false;
     rayGroup.visible = false;
   };
 
@@ -901,11 +1021,15 @@ export function createSupernovaRig(): SupernovaRig {
   const dispose = () => {
     chargeCoreGeo.dispose();
     chargeCoreMat.dispose();
+    chargeHaloGeo.dispose();
+    chargeHaloMat.dispose();
     chargeRingGeo.dispose();
     chargeRingAMat.dispose();
     chargeRingBMat.dispose();
     coreFlashGeo.dispose();
     coreFlashMat.dispose();
+    innerFireballGeo.dispose();
+    innerFireballMat.dispose();
     plasmaShellGeo.dispose();
     plasmaShellMat.dispose();
     ionDomeGeo.dispose();
@@ -918,6 +1042,8 @@ export function createSupernovaRig(): SupernovaRig {
     ringSecondaryMat.dispose();
     ringTertiaryGeo.dispose();
     ringTertiaryMat.dispose();
+    ringAftershockGeo.dispose();
+    ringAftershockMat.dispose();
     rayGeo.dispose();
     rayMat.dispose();
   };
@@ -925,15 +1051,18 @@ export function createSupernovaRig(): SupernovaRig {
   return {
     group,
     chargeCore,
+    chargeHalo,
     chargeRingA,
     chargeRingB,
     coreFlash,
+    innerFireball,
     plasmaShell,
     ionDome,
     outerHalo,
     ringPrimary,
     ringSecondary,
     ringTertiary,
+    ringAftershock,
     rayGroup,
     rayMat,
     reset,

@@ -1,394 +1,1213 @@
-
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
+import {
+  BubbleEntity,
+  BubblePaletteId,
+  DropletParticle,
+  PopRing,
+  FloatingScoreText,
+  AmbientMote,
+  SurfaceSplash,
+  BUBBLE_PALETTES,
+  createAmbientMotes,
+  renderBubbleScene,
+} from '../utils/bubbleCanvasRenderer';
+import { bubbleAudio } from '../utils/bubbleAudio';
 
 interface BubbleGameProps {
   onExit: () => void;
 }
 
-type Difficulty = 'easy' | 'normal' | 'hard';
-type GameState = 'menu' | 'playing' | 'gameover';
+type DifficultyKey = 'super_easy' | 'easy' | 'normal' | 'hard' | 'super_hard';
+type GamePhase = 'menu' | 'playing' | 'paused' | 'gameover';
 
-interface Bubble {
-  id: number;
-  word: string;
-  x: number; // Current visual X (0-100%)
-  baseX: number; // The center axis for the wobble
-  y: number; // Vertical position (110% -> -20%)
-  speed: number;
-  wobbleOffset: number; // To randomize the sine wave phase
-  color: string;
+interface DifficultyConfig {
+  id: DifficultyKey;
+  label: string;
+  subtitle: string;
+  lives: number;
+  spawnInterval: number; // seconds
+  maxBubbles: number;
+  baseSpeed: number; // normalized screen height per second
+  scoreMultiplier: number;
 }
 
-interface Explosion {
-  id: number;
-  x: number;
-  y: number;
-  createdAt: number;
-  color: string;
-}
-
-const LEVEL_CONFIG = {
-  easy: { 
-    label: 'Dễ', 
-    lives: 5, 
-    spawnRate: 2500, 
-    speed: 0.1 
+const DIFFICULTIES: Record<DifficultyKey, DifficultyConfig> = {
+  super_easy: {
+    id: 'super_easy',
+    label: 'Siêu Dễ',
+    subtitle: 'Trôi thật chậm • 5 mạng',
+    lives: 5,
+    spawnInterval: 2.3,
+    maxBubbles: 5,
+    baseSpeed: 0.062,
+    scoreMultiplier: 1,
   },
-  normal: { 
-    label: 'Thường', 
-    lives: 3, 
-    spawnRate: 1800, 
-    speed: 0.2 
+  easy: {
+    id: 'easy',
+    label: 'Dễ',
+    subtitle: 'Nhẹ nhàng • 5 mạng',
+    lives: 5,
+    spawnInterval: 1.85,
+    maxBubbles: 6,
+    baseSpeed: 0.082,
+    scoreMultiplier: 1.2,
   },
-  hard: { 
-    label: 'Khó', 
-    lives: 1, 
-    spawnRate: 1200, 
-    speed: 0.35 
+  normal: {
+    id: 'normal',
+    label: 'Thường',
+    subtitle: 'Nhịp cân bằng • 4 mạng',
+    lives: 4,
+    spawnInterval: 1.48,
+    maxBubbles: 7,
+    baseSpeed: 0.104,
+    scoreMultiplier: 1.5,
+  },
+  hard: {
+    id: 'hard',
+    label: 'Khó',
+    subtitle: 'Trôi nhanh • 3 mạng',
+    lives: 3,
+    spawnInterval: 1.18,
+    maxBubbles: 8,
+    baseSpeed: 0.132,
+    scoreMultiplier: 2,
+  },
+  super_hard: {
+    id: 'super_hard',
+    label: 'Siêu Khó',
+    subtitle: 'Thử thách tối đa • 2 mạng',
+    lives: 2,
+    spawnInterval: 0.94,
+    maxBubbles: 9,
+    baseSpeed: 0.162,
+    scoreMultiplier: 2.5,
   },
 };
 
-const BUBBLE_COLORS = [
-    'bg-pink-400', 'bg-blue-400', 'bg-purple-400', 'bg-green-400', 'bg-yellow-400', 'bg-cyan-400'
+const DIFFICULTY_LIST: DifficultyConfig[] = [
+  DIFFICULTIES.super_easy,
+  DIFFICULTIES.easy,
+  DIFFICULTIES.normal,
+  DIFFICULTIES.hard,
+  DIFFICULTIES.super_hard,
 ];
 
-// --- VISUAL COMPONENTS ---
+const REGULAR_PALETTES: BubblePaletteId[] = ['aqua', 'rose', 'lilac', 'mint'];
+const STORAGE_SCORES_KEY = 'bubble_game_highscores_v2';
+const STORAGE_MUTED_KEY = 'bubble_game_muted';
 
-const CloudSVG: React.FC<{ className?: string, style?: React.CSSProperties }> = ({ className, style }) => (
-  <svg viewBox="0 0 100 60" className={className} style={style} fill="currentColor">
-    <path d="M10,40 Q10,25 25,25 Q30,10 50,10 Q70,10 75,25 Q90,25 90,40 Q90,55 75,55 L25,55 Q10,55 10,40 Z" />
-  </svg>
+const CLEAN_WORDS: string[] = Array.from(
+  new Set(
+    GAME_WORDS.map((w) => w.trim().toLowerCase()).filter(
+      (w) => w.length >= 2 && /^[a-z]+$/.test(w)
+    )
+  )
 );
 
-const BubbleMenuIconSVG = () => (
-  <svg viewBox="0 0 100 100" className="w-32 h-32 drop-shadow-lg">
-     <circle cx="50" cy="60" r="35" fill="#22d3ee" fillOpacity="0.8" />
-     <circle cx="85" cy="30" r="15" fill="#f472b6" fillOpacity="0.6" />
-     <circle cx="20" cy="30" r="18" fill="#a78bfa" fillOpacity="0.6" />
-     {/* Highlights */}
-     <path d="M40,50 Q50,40 60,50" stroke="white" strokeWidth="4" fill="none" strokeLinecap="round" opacity="0.9" />
-     <circle cx="65" cy="50" r="3" fill="white" opacity="0.8" />
+interface BubbleLabelSnapshot {
+  id: number;
+  word: string;
+  typedIndex: number;
+  isLocked: boolean;
+  isGolden: boolean;
+  nearSurface: boolean;
+}
+
+interface HudSnapshot {
+  score: number;
+  lives: number;
+  maxLives: number;
+  popped: number;
+  combo: number;
+  bestCombo: number;
+}
+
+interface BubbleSimulation {
+  width: number;
+  height: number;
+  elapsed: number;
+  spawnTimer: number;
+  nextId: number;
+  score: number;
+  lives: number;
+  maxLives: number;
+  popped: number;
+  combo: number;
+  bestCombo: number;
+  escapeFlash: number;
+  lockedBubbleId: number | null;
+  bubbles: BubbleEntity[];
+  droplets: DropletParticle[];
+  rings: PopRing[];
+  floatingTexts: FloatingScoreText[];
+  ambientMotes: AmbientMote[];
+  surfaceSplashes: SurfaceSplash[];
+}
+
+function loadHighScores(): Record<DifficultyKey, number> {
+  const defaults: Record<DifficultyKey, number> = {
+    super_easy: 0,
+    easy: 0,
+    normal: 0,
+    hard: 0,
+    super_hard: 0,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_SCORES_KEY);
+    if (!raw) return defaults;
+    return { ...defaults, ...JSON.parse(raw) };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveHighScores(scores: Record<DifficultyKey, number>) {
+  try {
+    localStorage.setItem(STORAGE_SCORES_KEY, JSON.stringify(scores));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function loadMutedPreference(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_MUTED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function pickUniqueWord(usedFirstLetters: Set<string>): string {
+  const candidates = CLEAN_WORDS.filter((w) => !usedFirstLetters.has(w[0]));
+  const pool = candidates.length > 0 ? candidates : CLEAN_WORDS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function createInitialSim(width = 1024, height = 640): BubbleSimulation {
+  return {
+    width,
+    height,
+    elapsed: 0,
+    spawnTimer: 0.3,
+    nextId: 1,
+    score: 0,
+    lives: DIFFICULTIES.easy.lives,
+    maxLives: DIFFICULTIES.easy.lives,
+    popped: 0,
+    combo: 0,
+    bestCombo: 0,
+    escapeFlash: 0,
+    lockedBubbleId: null,
+    bubbles: [],
+    droplets: [],
+    rings: [],
+    floatingTexts: [],
+    ambientMotes: createAmbientMotes(72),
+    surfaceSplashes: [],
+  };
+}
+
+const GearIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
   </svg>
 );
-
-const BubbleSVG: React.FC<{ word: string, colorClass: string, typed: string }> = ({ word, colorClass, typed }) => {
-  const isMatch = word.startsWith(typed);
-  const matchLen = isMatch ? typed.length : 0;
-
-  return (
-    <div className={`relative flex items-center justify-center rounded-full w-32 h-32 backdrop-blur-md border-2 border-white/40 shadow-[inset_0_0_20px_rgba(255,255,255,0.5)] ${colorClass} bg-opacity-20 transition-all duration-100 ${isMatch && typed.length > 0 ? 'scale-110 border-white ring-4 ring-white/40 shadow-[0_0_30px_rgba(255,255,255,0.6)]' : ''}`}>
-        {/* Shine/Reflection */}
-        <div className="absolute top-5 left-5 w-8 h-4 bg-white/70 rounded-full transform -rotate-45 blur-[1px]"></div>
-        <div className="absolute bottom-5 right-7 w-2 h-2 bg-white/50 rounded-full blur-[0.5px]"></div>
-        
-        <div className="z-10 text-xl select-none tracking-wide drop-shadow-md">
-             <span className="font-extrabold text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]">{word.slice(0, matchLen)}</span>
-             <span className="font-bold text-slate-800/80">{word.slice(matchLen)}</span>
-        </div>
-    </div>
-  );
-};
-
-const ExplosionEffect: React.FC<{ x: number, y: number, color: string }> = ({ x, y, color }) => {
-  // Generate 12 particles
-  const particles = Array.from({ length: 12 });
-  
-  return (
-    <div 
-      className="absolute pointer-events-none"
-      style={{ left: `${x}%`, top: `${y}%`, transform: 'translate(-50%, -50%)', zIndex: 50 }}
-    >
-        {/* Central Burst */}
-        <div className="absolute inset-0 bg-white rounded-full animate-[ping_0.4s_cubic-bezier(0,0,0.2,1)_forwards] opacity-80 w-16 h-16 -m-8"></div>
-        
-        {/* Particles */}
-        {particles.map((_, i) => {
-            const rotate = i * 30; // 360 / 12
-            return (
-                <div 
-                    key={i} 
-                    className="absolute top-1/2 left-1/2 w-2 h-4 origin-bottom rounded-full"
-                    style={{ 
-                        transform: `rotate(${rotate}deg) translateY(-20px)`, 
-                        opacity: 0
-                    }}
-                >
-                   <div 
-                      className={`w-3 h-3 rounded-full ${color.replace('bg-', 'bg-')} animate-[flyOut_0.6s_ease-out_forwards]`}
-                      style={{ animationDelay: `${Math.random() * 0.1}s` }}
-                   ></div>
-                </div>
-            );
-        })}
-    </div>
-  );
-};
-
-// --- MAIN COMPONENT ---
 
 const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
-  const [gameState, setGameState] = useState<GameState>('menu');
-  const [difficulty, setDifficulty] = useState<Difficulty>('easy');
-  const [lives, setLives] = useState(5);
-  const [score, setScore] = useState(0);
-  const [bubbles, setBubbles] = useState<Bubble[]>([]);
-  const [explosions, setExplosions] = useState<Explosion[]>([]);
-  const [input, setInput] = useState('');
+  const [phase, setPhase] = useState<GamePhase>('menu');
+  const [difficulty, setDifficulty] = useState<DifficultyKey>('easy');
+  const [muted, setMuted] = useState<boolean>(() => loadMutedPreference());
+  const [highScores, setHighScores] = useState<Record<DifficultyKey, number>>(() =>
+    loadHighScores()
+  );
+  const [isNewRecord, setIsNewRecord] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [labels, setLabels] = useState<BubbleLabelSnapshot[]>([]);
+  const [hud, setHud] = useState<HudSnapshot>({
+    score: 0,
+    lives: DIFFICULTIES.easy.lives,
+    maxLives: DIFFICULTIES.easy.lives,
+    popped: 0,
+    combo: 0,
+    bestCombo: 0,
+  });
 
-  const gameLoopRef = useRef<number>(0);
-  const spawnRef = useRef<number>(0);
-  const bubblesRef = useRef<Bubble[]>([]);
-
-  // Keep ref synced with state
-  useEffect(() => {
-    bubblesRef.current = bubbles;
-  }, [bubbles]);
-
-  const startGame = (level: Difficulty) => {
-    setDifficulty(level);
-    setLives(LEVEL_CONFIG[level].lives);
-    setScore(0);
-    setBubbles([]);
-    setExplosions([]);
-    setInput('');
-    setGameState('playing');
-  };
-
-  const spawnBubble = () => {
-     const word = GAME_WORDS[Math.floor(Math.random() * GAME_WORDS.length)];
-     const baseX = 10 + Math.random() * 80;
-     const speed = LEVEL_CONFIG[difficulty].speed + (Math.random() * 0.05);
-
-     setBubbles(prev => [...prev, {
-         id: Date.now(),
-         word,
-         x: baseX,
-         baseX,
-         y: 110,
-         speed,
-         wobbleOffset: Math.random() * Math.PI * 2,
-         color: BUBBLE_COLORS[Math.floor(Math.random() * BUBBLE_COLORS.length)]
-     }]);
-  };
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const simRef = useRef<BubbleSimulation>(createInitialSim());
+  const labelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const phaseRef = useRef<GamePhase>(phase);
+  const difficultyRef = useRef<DifficultyKey>(difficulty);
+  const highScoresRef = useRef<Record<DifficultyKey, number>>(highScores);
 
   useEffect(() => {
-    if (gameState !== 'playing') return;
+    phaseRef.current = phase;
+  }, [phase]);
 
-    spawnRef.current = window.setInterval(spawnBubble, LEVEL_CONFIG[difficulty].spawnRate);
+  useEffect(() => {
+    difficultyRef.current = difficulty;
+  }, [difficulty]);
 
-    const loop = () => {
-       const now = Date.now();
-       
-       setBubbles(prev => {
-           const nextBubbles = prev.map(b => {
-               const newY = b.y - b.speed;
-               const wobble = Math.sin((now / 500) + b.wobbleOffset) * 3;
-               return { ...b, y: newY, x: b.baseX + wobble };
-           });
+  useEffect(() => {
+    highScoresRef.current = highScores;
+  }, [highScores]);
 
-           const survivedBubbles: Bubble[] = [];
-           nextBubbles.forEach(b => {
-               if (b.y < -15) {
-                   setLives(l => {
-                       const newLives = l - 1;
-                       if (newLives <= 0) setGameState('gameover');
-                       return newLives;
-                   });
-                   if (b.word.startsWith(input) && input.length > 0) {
-                        const others = survivedBubbles.filter(ob => ob.word.startsWith(input));
-                        if (others.length === 0) setInput('');
-                   }
-               } else {
-                   survivedBubbles.push(b);
-               }
-           });
+  useEffect(() => {
+    bubbleAudio.setMuted(muted);
+    try {
+      localStorage.setItem(STORAGE_MUTED_KEY, String(muted));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [muted]);
 
-           return survivedBubbles;
-       });
-       
-       setExplosions(prev => prev.filter(ex => now - ex.createdAt < 800)); // Keep longer for animation
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      bubbleAudio.setMuted(next);
+      if (!next) bubbleAudio.unlock();
+      return next;
+    });
+  }, []);
 
-       gameLoopRef.current = requestAnimationFrame(loop);
+  const syncLabels = useCallback(() => {
+    const sim = simRef.current;
+    setLabels(
+      sim.bubbles.map((b) => ({
+        id: b.id,
+        word: b.word,
+        typedIndex: b.typedIndex,
+        isLocked: b.id === sim.lockedBubbleId,
+        isGolden: b.isGolden,
+        nearSurface: b.y < 0.22,
+      }))
+    );
+  }, []);
+
+  const syncHud = useCallback(() => {
+    const sim = simRef.current;
+    setHud({
+      score: sim.score,
+      lives: sim.lives,
+      maxLives: sim.maxLives,
+      popped: sim.popped,
+      combo: sim.combo,
+      bestCombo: sim.bestCombo,
+    });
+  }, []);
+
+  const spawnPopVfx = useCallback((bubble: BubbleEntity, pointsAwarded: number, healedLife: boolean) => {
+    const sim = simRef.current;
+    const px = bubble.x * sim.width;
+    const py = bubble.y * sim.height;
+    const pal = BUBBLE_PALETTES[bubble.palette];
+
+    // Expanding crisp soap-film shockwave rings
+    sim.rings.push({
+      x: px,
+      y: py,
+      radius: bubble.radius * 0.9,
+      maxRadius: bubble.radius * (bubble.isGolden ? 2.35 : 1.9),
+      life: 0,
+      maxLife: bubble.isGolden ? 0.45 : 0.34,
+      color: pal.ring,
+      lineWidth: bubble.isGolden ? 4 : 2.8,
+    });
+
+    if (bubble.isGolden) {
+      sim.rings.push({
+        x: px,
+        y: py,
+        radius: bubble.radius * 0.5,
+        maxRadius: bubble.radius * 2.8,
+        life: 0,
+        maxLife: 0.56,
+        color: '#ffffff',
+        lineWidth: 2,
+      });
+    }
+
+    // Glistening water droplets bursting radially with gentle gravity
+    const count = bubble.isGolden ? 28 : 18;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const speed = (bubble.isGolden ? 115 : 85) + Math.random() * 145;
+      sim.droplets.push({
+        x: px + Math.cos(angle) * bubble.radius * 0.65,
+        y: py + Math.sin(angle) * bubble.radius * 0.65,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 35,
+        radius: 2.2 + Math.random() * (bubble.isGolden ? 4.4 : 3.4),
+        life: 0,
+        maxLife: 0.42 + Math.random() * 0.35,
+        color: i % 3 === 0 ? '#ffffff' : pal.droplet,
+        hasHighlight: true,
+      });
+    }
+
+    // Floating score feedback
+    sim.floatingTexts.push({
+      x: px,
+      y: py - 8,
+      text: `+${pointsAwarded}`,
+      subtext: healedLife
+        ? '+1 Mạng'
+        : bubble.isGolden
+        ? 'Bong Bóng Vàng ×2'
+        : sim.combo >= 6 && sim.combo % 3 === 0
+        ? `Chuỗi ×${sim.combo}`
+        : undefined,
+      color: bubble.isGolden ? '#fde047' : '#e0f2fe',
+      life: 0,
+      maxLife: 0.95,
+    });
+  }, []);
+
+  const spawnBubble = useCallback(() => {
+    const sim = simRef.current;
+    const cfg = DIFFICULTIES[difficultyRef.current];
+    if (sim.bubbles.length >= cfg.maxBubbles) return;
+
+    const usedFirstLetters = new Set<string>(sim.bubbles.map((b) => b.word[0]));
+    const word = pickUniqueWord(usedFirstLetters);
+
+    // Choose horizontal spawn lane avoiding overlap with recent bottom bubbles
+    let baseX = 0.12 + Math.random() * 0.76;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const candidate = 0.1 + Math.random() * 0.8;
+      const tooClose = sim.bubbles.some(
+        (b) => b.y > 0.72 && Math.abs(b.baseX - candidate) < 0.16
+      );
+      if (!tooClose) {
+        baseX = candidate;
+        break;
+      }
+    }
+
+    const isGolden = sim.popped >= 3 && Math.random() < 0.12;
+    const palette: BubblePaletteId = isGolden
+      ? 'golden'
+      : REGULAR_PALETTES[Math.floor(Math.random() * REGULAR_PALETTES.length)];
+
+    // Gentle speed progression as player pops more bubbles
+    const progressBoost = 1 + Math.min(0.42, sim.popped * 0.008);
+    const speedJitter = 0.88 + Math.random() * 0.25;
+    const radius = Math.max(46, Math.min(64, 34 + word.length * 5.2));
+
+    const bubble: BubbleEntity = {
+      id: sim.nextId++,
+      word,
+      typedIndex: 0,
+      x: baseX,
+      baseX,
+      y: 1.09,
+      radius,
+      speed: cfg.baseSpeed * progressBoost * speedJitter * (isGolden ? 1.12 : 1),
+      wobbleAmp: 0.018 + Math.random() * 0.022,
+      wobbleFreq: 1.1 + Math.random() * 0.8,
+      wobblePhase: Math.random() * Math.PI * 2,
+      breathPhase: Math.random() * Math.PI * 2,
+      palette,
+      isGolden,
+      hitPulse: 0,
+      errorPulse: 0,
     };
 
-    gameLoopRef.current = requestAnimationFrame(loop);
+    sim.bubbles.push(bubble);
+    syncLabels();
+  }, [syncLabels]);
 
-    return () => {
-        clearInterval(spawnRef.current);
-        if (gameLoopRef.current) cancelAnimationFrame(gameLoopRef.current);
-    };
-  }, [gameState, difficulty, input]);
+  const triggerGameOver = useCallback(() => {
+    const sim = simRef.current;
+    const diff = difficultyRef.current;
+    const prevBest = highScoresRef.current[diff] ?? 0;
 
-  // Key Handler
+    if (sim.score > prevBest) {
+      const updated = { ...highScoresRef.current, [diff]: sim.score };
+      setHighScores(updated);
+      saveHighScores(updated);
+      setIsNewRecord(true);
+    } else {
+      setIsNewRecord(false);
+    }
+
+    bubbleAudio.playGameOver();
+    setSettingsOpen(false);
+    setPhase('gameover');
+    syncHud();
+  }, [syncHud]);
+
+  const startGame = useCallback(
+    (selectedDiff?: DifficultyKey) => {
+      const activeDiff = selectedDiff ?? difficultyRef.current;
+      if (selectedDiff) {
+        setDifficulty(selectedDiff);
+        difficultyRef.current = selectedDiff;
+      }
+      bubbleAudio.unlock();
+
+      const cfg = DIFFICULTIES[activeDiff];
+      const prevW = simRef.current.width;
+      const prevH = simRef.current.height;
+      const prevMotes = simRef.current.ambientMotes;
+
+      const fresh = createInitialSim(prevW, prevH);
+      fresh.ambientMotes = prevMotes;
+      fresh.lives = cfg.lives;
+      fresh.maxLives = cfg.lives;
+      fresh.spawnTimer = 0.25;
+      simRef.current = fresh;
+
+      setIsNewRecord(false);
+      setSettingsOpen(false);
+      setLabels([]);
+      setPhase('playing');
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const returnToMenu = useCallback(() => {
+    const sim = simRef.current;
+    sim.bubbles = [];
+    sim.droplets = [];
+    sim.rings = [];
+    sim.floatingTexts = [];
+    sim.surfaceSplashes = [];
+    sim.lockedBubbleId = null;
+    sim.escapeFlash = 0;
+
+    setLabels([]);
+    setSettingsOpen(false);
+    setPhase('menu');
+  }, []);
+
+  // ResizeObserver for crisp HiDPI Canvas
   useEffect(() => {
-      const handleKeyDown = (e: KeyboardEvent) => {
-          if (gameState !== 'playing') return;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
 
-          if (e.key === 'Backspace') {
-              setInput(prev => prev.slice(0, -1));
-              return;
+    const updateSize = () => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      simRef.current.width = rect.width;
+      simRef.current.height = rect.height;
+    };
+
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, []);
+
+  // Main 60 FPS Animation & Simulation Loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const frame = (now: number) => {
+      const rawDt = (now - lastTime) / 1000;
+      lastTime = now;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+      const sim = simRef.current;
+      const currentPhase = phaseRef.current;
+      const canvas = canvasRef.current;
+      const ctx = canvas ? canvas.getContext('2d') : null;
+
+      if (currentPhase !== 'paused') {
+        sim.elapsed += dt;
+        sim.escapeFlash = Math.max(0, sim.escapeFlash - dt * 2.1);
+
+        // Drift ambient underwater micro-bubbles smoothly
+        for (let i = 0; i < sim.ambientMotes.length; i++) {
+          const m = sim.ambientMotes[i];
+          m.y -= m.speed * dt;
+          if (m.y < -0.04) {
+            m.y = 1.04;
+            m.x = Math.random();
+          }
+        }
+
+        // Update Pop Rings
+        for (let i = sim.rings.length - 1; i >= 0; i--) {
+          const r = sim.rings[i];
+          r.life += dt;
+          const t = Math.min(1, r.life / r.maxLife);
+          r.radius = r.radius + (r.maxRadius - r.radius) * (1 - Math.pow(1 - t, 2.2)) * dt * 12;
+          if (r.life >= r.maxLife) sim.rings.splice(i, 1);
+        }
+
+        // Update Water Droplets (with subtle gravity arc)
+        for (let i = sim.droplets.length - 1; i >= 0; i--) {
+          const d = sim.droplets[i];
+          d.life += dt;
+          d.vy += 280 * dt;
+          d.vx *= Math.pow(0.95, dt * 60);
+          d.vy *= Math.pow(0.97, dt * 60);
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+          if (d.life >= d.maxLife) sim.droplets.splice(i, 1);
+        }
+
+        // Update Floating Score Popups
+        for (let i = sim.floatingTexts.length - 1; i >= 0; i--) {
+          const ft = sim.floatingTexts[i];
+          ft.life += dt;
+          if (ft.life >= ft.maxLife) sim.floatingTexts.splice(i, 1);
+        }
+
+        // Update Top Surface Escape Splashes
+        for (let i = sim.surfaceSplashes.length - 1; i >= 0; i--) {
+          const sp = sim.surfaceSplashes[i];
+          sp.progress += dt * 1.65;
+          if (sp.progress >= 1) sim.surfaceSplashes.splice(i, 1);
+        }
+
+        // Active Gameplay Step
+        if (currentPhase === 'playing') {
+          const cfg = DIFFICULTIES[difficultyRef.current];
+
+          sim.spawnTimer -= dt;
+          if (sim.spawnTimer <= 0) {
+            spawnBubble();
+            const paceScale = Math.max(0.68, 1 - sim.popped * 0.0055);
+            sim.spawnTimer = cfg.spawnInterval * paceScale;
           }
 
-          const char = e.key.toLowerCase();
-          if (char.length !== 1 || !/[a-z]/.test(char)) return;
+          let labelsChanged = false;
+          let escapedAny = false;
 
-          const nextInput = input + char;
-          const currentBubbles = bubblesRef.current;
-          
-          const matches = currentBubbles.filter(b => b.word.toLowerCase().startsWith(nextInput));
+          for (let i = sim.bubbles.length - 1; i >= 0; i--) {
+            const b = sim.bubbles[i];
+            const prevNear = b.y < 0.22;
 
-          if (matches.length > 0) {
-              setInput(nextInput);
-              const exactMatch = matches.find(b => b.word.toLowerCase() === nextInput);
-              if (exactMatch) {
-                  // POP!
-                  setExplosions(ex => [...ex, { 
-                    id: Date.now(), 
-                    x: exactMatch.x, 
-                    y: exactMatch.y, 
-                    createdAt: Date.now(),
-                    color: exactMatch.color
-                  }]);
-                  setBubbles(prev => prev.filter(b => b.id !== exactMatch.id));
-                  setScore(s => s + 1);
-                  setInput(''); 
+            b.y -= b.speed * dt;
+            const sway = Math.sin(sim.elapsed * b.wobbleFreq + b.wobblePhase) * b.wobbleAmp;
+            b.x = Math.max(0.08, Math.min(0.92, b.baseX + sway));
+            b.hitPulse = Math.max(0, b.hitPulse - dt * 5.5);
+            b.errorPulse = Math.max(0, b.errorPulse - dt * 4.8);
+
+            const nowNear = b.y < 0.22;
+            if (prevNear !== nowNear) {
+              labelsChanged = true;
+            }
+
+            // Check if bubble reached the top water surface boundary
+            const topEdgePx = b.y * sim.height - b.radius * 0.4;
+            if (topEdgePx <= 12) {
+              escapedAny = true;
+              labelsChanged = true;
+              const escapePx = b.x * sim.width;
+
+              sim.surfaceSplashes.push({
+                x: escapePx,
+                progress: 0,
+                color: '#fda4af',
+              });
+              sim.escapeFlash = 1.0;
+              sim.lives = Math.max(0, sim.lives - 1);
+              sim.combo = 0;
+
+              if (sim.lockedBubbleId === b.id) {
+                sim.lockedBubbleId = null;
               }
+              sim.bubbles.splice(i, 1);
+              bubbleAudio.playEscape();
+
+              if (sim.lives <= 0) {
+                triggerGameOver();
+                break;
+              }
+            }
           }
-      };
 
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [gameState, input]);
+          if (labelsChanged && phaseRef.current === 'playing') {
+            syncLabels();
+          }
+          if (escapedAny && phaseRef.current === 'playing') {
+            syncHud();
+          }
+        }
+      }
 
-  // Styles for animations
-  const customStyles = `
-    @keyframes moveCloud {
-        from { transform: translateX(-100%); }
-        to { transform: translateX(100vw); }
-    }
-    @keyframes flyOut {
-        0% { transform: translateY(0) scale(1); opacity: 1; }
-        100% { transform: translateY(-60px) scale(0); opacity: 0; }
-    }
-  `;
+      // Render 60 FPS Sunlit Lagoon Canvas
+      if (ctx) {
+        renderBubbleScene(ctx, {
+          width: sim.width,
+          height: sim.height,
+          elapsed: sim.elapsed,
+          escapeFlash: sim.escapeFlash,
+          lockedBubbleId: sim.lockedBubbleId,
+          bubbles: sim.bubbles,
+          droplets: sim.droplets,
+          rings: sim.rings,
+          floatingTexts: sim.floatingTexts,
+          ambientMotes: sim.ambientMotes,
+          surfaceSplashes: sim.surfaceSplashes,
+        });
+      }
 
-  // --- RENDER: MENU ---
-  if (gameState === 'menu') {
-      return (
-        <div className="flex flex-col items-center justify-center h-full bg-gradient-to-br from-cyan-200 to-blue-300 relative overflow-hidden select-none">
-            <style>{customStyles}</style>
-            
-            {/* Background elements */}
-            <div className="absolute top-0 left-0 w-full h-full opacity-30">
-                <CloudSVG className="absolute top-20 w-40 text-white animate-[moveCloud_40s_linear_infinite]" style={{left: '-20%'}} />
-                <CloudSVG className="absolute top-40 w-64 text-white animate-[moveCloud_60s_linear_infinite]" style={{left: '-10%'}} />
-            </div>
+      // Sync Topmost DOM Word Labels directly at 60 FPS
+      if (sim.bubbles.length > 0) {
+        const w = sim.width;
+        const h = sim.height;
+        for (let i = 0; i < sim.bubbles.length; i++) {
+          const b = sim.bubbles[i];
+          const el = labelRefs.current.get(b.id);
+          if (!el) continue;
 
-            <div className="z-10 text-center mb-10 bg-white/30 backdrop-blur-md p-10 rounded-3xl shadow-xl border border-white/50">
-                <div className="mb-4 animate-bounce drop-shadow-md flex justify-center">
-                    <BubbleMenuIconSVG />
-                </div>
-                <h2 className="text-6xl font-extrabold text-blue-700 drop-shadow-sm mb-2">Bong Bóng Từ Vựng</h2>
-                <p className="text-blue-900 font-bold text-xl">Đừng để bong bóng bay mất nhé!</p>
-            </div>
+          const px = b.x * w;
+          const py = b.y * h;
+          const clampedX = Math.max(54, Math.min(w - 54, px));
+          const clampedY = Math.max(64, Math.min(h - 24, py));
+          el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          el.style.opacity = b.y > 1.05 ? '0' : '1';
+        }
+      }
 
-            <div className="flex gap-6 z-10">
-                {(Object.keys(LEVEL_CONFIG) as Difficulty[]).map(lvl => (
-                    <button
-                        key={lvl}
-                        onClick={() => startGame(lvl)}
-                        className={`
-                            w-40 py-6 rounded-2xl text-xl font-bold shadow-xl transition-all transform hover:-translate-y-2 hover:scale-105 border-b-4
-                            ${lvl === 'easy' ? 'bg-green-400 border-green-600 text-white hover:bg-green-300' : ''}
-                            ${lvl === 'normal' ? 'bg-yellow-400 border-yellow-600 text-white hover:bg-yellow-300' : ''}
-                            ${lvl === 'hard' ? 'bg-red-400 border-red-600 text-white hover:bg-red-300' : ''}
-                        `}
-                    >
-                        {LEVEL_CONFIG[lvl].label}
-                    </button>
-                ))}
-            </div>
+      rafId = window.requestAnimationFrame(frame);
+    };
 
-            <button onClick={onExit} className="mt-12 text-blue-700 hover:text-white font-bold z-10 text-lg underline decoration-2 underline-offset-4">Quay lại Menu</button>
-        </div>
-      );
-  }
+    rafId = window.requestAnimationFrame(frame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [spawnBubble, syncHud, syncLabels, triggerGameOver]);
 
-  // --- RENDER: GAME OVER ---
-  if (gameState === 'gameover') {
-      return (
-        <div className="flex flex-col items-center justify-center h-full bg-slate-900/95 text-white z-50 animate-in fade-in">
-            <h2 className="text-7xl font-extrabold text-pink-500 mb-6 drop-shadow-lg">Hết Mạng Rồi! 😭</h2>
-            <div className="bg-white/10 p-10 rounded-[3rem] text-center backdrop-blur-lg border border-white/20 mb-10 shadow-2xl">
-                <p className="uppercase text-sm tracking-[0.3em] text-slate-300 mb-2">Điểm số của bạn</p>
-                <p className="text-8xl font-black text-yellow-400 drop-shadow-md">{score}</p>
-            </div>
-            <div className="flex gap-6">
-                <button onClick={() => setGameState('menu')} className="bg-blue-600 hover:bg-blue-500 px-10 py-4 rounded-2xl font-bold text-xl transition-all hover:scale-105 shadow-lg shadow-blue-500/30">Chơi Lại</button>
-                <button onClick={onExit} className="bg-slate-700 hover:bg-slate-600 px-10 py-4 rounded-2xl font-bold text-xl transition-all hover:scale-105">Thoát</button>
-            </div>
-        </div>
-      );
-  }
+  // Direct Global Typing + Backspace + ESC Pause Handler
+  useEffect(() => {
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
-  // --- RENDER: PLAYING ---
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (phaseRef.current === 'playing') {
+          setSettingsOpen(false);
+          setPhase('paused');
+        } else if (phaseRef.current === 'paused') {
+          setPhase('playing');
+        } else {
+          setSettingsOpen(false);
+        }
+        return;
+      }
+
+      if (phaseRef.current !== 'playing') return;
+
+      const sim = simRef.current;
+
+      if (ev.key === 'Backspace') {
+        ev.preventDefault();
+        if (sim.lockedBubbleId !== null) {
+          const locked = sim.bubbles.find((b) => b.id === sim.lockedBubbleId);
+          if (locked && locked.typedIndex > 0) {
+            locked.typedIndex -= 1;
+            if (locked.typedIndex === 0) {
+              sim.lockedBubbleId = null;
+            }
+            syncLabels();
+          } else {
+            sim.lockedBubbleId = null;
+            syncLabels();
+          }
+        }
+        return;
+      }
+
+      const key = ev.key.toLowerCase();
+      if (key.length !== 1 || !/^[a-z]$/.test(key)) return;
+      ev.preventDefault();
+
+      bubbleAudio.unlock();
+      if (sim.bubbles.length === 0) return;
+
+      let target: BubbleEntity | undefined;
+      if (sim.lockedBubbleId !== null) {
+        target = sim.bubbles.find((b) => b.id === sim.lockedBubbleId);
+        if (!target) sim.lockedBubbleId = null;
+      }
+
+      if (!target) {
+        const matches = sim.bubbles.filter(
+          (b) => b.word[b.typedIndex] === key && b.y < 1.05
+        );
+        if (matches.length === 0) {
+          sim.combo = 0;
+          bubbleAudio.playError();
+          syncHud();
+          return;
+        }
+        // Prioritize bubble closest to the top surface (lowest y)
+        matches.sort((a, b) => a.y - b.y);
+        target = matches[0];
+        sim.lockedBubbleId = target.id;
+      }
+
+      const expected = target.word[target.typedIndex];
+      if (key !== expected) {
+        sim.combo = 0;
+        target.errorPulse = 1;
+        bubbleAudio.playError();
+        syncHud();
+        return;
+      }
+
+      // Correct character!
+      target.typedIndex += 1;
+      target.hitPulse = 1;
+      sim.combo += 1;
+      if (sim.combo > sim.bestCombo) sim.bestCombo = sim.combo;
+
+      // Subtle ripple pulse around locked bubble
+      sim.rings.push({
+        x: target.x * sim.width,
+        y: target.y * sim.height,
+        radius: target.radius * 0.96,
+        maxRadius: target.radius * 1.32,
+        life: 0,
+        maxLife: 0.22,
+        color: target.isGolden ? '#fde047' : '#a7f3d0',
+        lineWidth: 2,
+      });
+
+      if (target.typedIndex >= target.word.length) {
+        // POP THE BUBBLE!
+        const cfg = DIFFICULTIES[difficultyRef.current];
+        const basePoints = target.isGolden ? 20 : 10;
+        const comboBonus = Math.min(20, Math.floor(sim.combo / 5) * 4);
+        const pointsAwarded = Math.round((basePoints + comboBonus) * cfg.scoreMultiplier);
+
+        sim.score += pointsAwarded;
+        sim.popped += 1;
+
+        let healedLife = false;
+        if (target.isGolden && sim.lives < sim.maxLives) {
+          sim.lives += 1;
+          healedLife = true;
+        }
+
+        spawnPopVfx(target, pointsAwarded, healedLife);
+        bubbleAudio.playPop(target.isGolden, sim.combo);
+
+        const idx = sim.bubbles.findIndex((b) => b.id === target!.id);
+        if (idx !== -1) sim.bubbles.splice(idx, 1);
+        sim.lockedBubbleId = null;
+      } else {
+        bubbleAudio.playKeyPlink(sim.combo);
+      }
+
+      syncLabels();
+      syncHud();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [spawnPopVfx, syncHud, syncLabels]);
+
+  const currentDiffCfg = DIFFICULTIES[difficulty];
+  const livesStatusLabel =
+    hud.lives <= 1 ? 'Nguy kịch' : hud.lives === 2 && hud.maxLives > 2 ? 'Cảnh báo' : null;
+
   return (
-    <div className="relative w-full h-full overflow-hidden bg-gradient-to-b from-sky-400 via-sky-300 to-blue-200 cursor-default select-none">
-        <style>{customStyles}</style>
+    <div
+      ref={containerRef}
+      className="relative w-full h-full overflow-hidden bg-[#082f49] text-slate-100 select-none font-hud"
+    >
+      {/* 60 FPS HiDPI Sunlit Lagoon Canvas */}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full block"
+      />
 
-        {/* Dynamic Background */}
-        <div className="absolute inset-0 pointer-events-none opacity-40">
-             {/* Large moving clouds */}
-             <CloudSVG className="absolute top-[10%] w-[400px] text-white animate-[moveCloud_45s_linear_infinite]" style={{ left: '-20%' }} />
-             <CloudSVG className="absolute top-[30%] w-[300px] text-white animate-[moveCloud_35s_linear_infinite]" style={{ left: '-15%', opacity: 0.7 }} />
-             <CloudSVG className="absolute top-[5%] w-[200px] text-white animate-[moveCloud_60s_linear_infinite]" style={{ left: '-10%', opacity: 0.5 }} />
-             
-             {/* Floating Particles */}
-             <div className="absolute top-1/4 left-1/4 w-2 h-2 bg-white rounded-full animate-ping opacity-20" style={{ animationDuration: '3s' }}></div>
-             <div className="absolute top-2/3 right-1/4 w-3 h-3 bg-white rounded-full animate-ping opacity-20" style={{ animationDuration: '5s' }}></div>
-             <div className="absolute bottom-1/4 left-1/3 w-1 h-1 bg-white rounded-full animate-pulse opacity-40"></div>
-        </div>
+      {/* TOPMOST LAYER: Razor-Sharp Word Labels Centered Inside Each Bubble */}
+      {phase === 'playing' && (
+        <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+          {labels.map((item) => {
+            const typed = item.word.slice(0, item.typedIndex);
+            const nextChar = item.word[item.typedIndex] ?? '';
+            const rest = item.word.slice(item.typedIndex + 1);
 
-        {/* HUD */}
-        <div className="absolute top-6 left-6 z-40 flex gap-4">
-             <div className="bg-white/90 backdrop-blur-md px-5 py-2 rounded-2xl shadow-lg border-2 border-white/50 flex items-center gap-3 transform hover:scale-105 transition-transform">
-                 <span className="text-red-500 text-3xl drop-shadow-sm">❤️</span>
-                 <span className="text-slate-800 font-black text-3xl">{lives}</span>
-             </div>
-             <div className="bg-white/90 backdrop-blur-md px-5 py-2 rounded-2xl shadow-lg border-2 border-white/50 flex items-center gap-3 transform hover:scale-105 transition-transform">
-                 <span className="text-yellow-500 text-3xl drop-shadow-sm">⭐</span>
-                 <span className="text-slate-800 font-black text-3xl">{score}</span>
-             </div>
-        </div>
-        
-        <button 
-          onClick={() => setGameState('gameover')} 
-          className="absolute top-6 right-6 z-40 bg-white/40 hover:bg-red-500 hover:text-white text-slate-700 px-6 py-2 rounded-xl font-bold backdrop-blur-sm border border-white/40 transition-all"
-        >
-            Kết Thúc
-        </button>
-
-        {/* Bubbles */}
-        {bubbles.map(b => (
-            <div 
-                key={b.id}
-                className="absolute transition-transform will-change-transform"
-                style={{ 
-                    left: `${b.x}%`, 
-                    top: `${b.y}%`, 
-                    transform: 'translate(-50%, -50%)',
-                    zIndex: b.word.startsWith(input) && input.length > 0 ? 30 : 20
+            return (
+              <div
+                key={item.id}
+                ref={(node) => {
+                  if (node) labelRefs.current.set(item.id, node);
+                  else labelRefs.current.delete(item.id);
                 }}
-            >
-                <BubbleSVG word={b.word} colorClass={b.color} typed={input} />
-            </div>
-        ))}
+                className={`absolute top-0 left-0 will-change-transform flex flex-col items-center ${
+                  item.isLocked ? 'z-50' : 'z-40'
+                }`}
+              >
+                {item.isGolden && (
+                  <span className="mb-0.5 text-[10px] font-display-scifi font-bold tracking-wider uppercase text-amber-200 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                    ×2 Vàng
+                  </span>
+                )}
+                <div
+                  className={`px-2.5 py-0.5 rounded-lg border font-mono text-lg font-bold tracking-wider transition-colors ${
+                    item.isLocked
+                      ? item.isGolden
+                        ? 'bg-slate-950/88 border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.5)]'
+                        : 'bg-slate-950/88 border-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.45)]'
+                      : item.nearSurface
+                      ? 'bg-rose-950/85 border-rose-300/80 shadow-[0_0_12px_rgba(251,113,133,0.45)]'
+                      : 'bg-slate-950/72 border-white/25 shadow-sm'
+                  }`}
+                >
+                  <span className="text-emerald-300">{typed}</span>
+                  {nextChar && (
+                    <span
+                      className={
+                        item.isLocked
+                          ? 'text-amber-300 underline decoration-2 underline-offset-4'
+                          : 'text-white'
+                      }
+                    >
+                      {nextChar}
+                    </span>
+                  )}
+                  <span className="text-slate-100">{rest}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-        {/* Explosions */}
-        {explosions.map(ex => (
-            <ExplosionEffect key={ex.id} x={ex.x} y={ex.y} color={ex.color} />
-        ))}
+      {/* TOP HUD BAR (Unboxed Tabular Telemetry + Lives Orbs + Single Gear Settings) */}
+      <header className="absolute top-0 inset-x-0 z-50 flex items-center justify-between px-4 sm:px-6 py-3 pointer-events-none">
+        <div className="flex items-center gap-4 pointer-events-auto">
+          <button
+            type="button"
+            onClick={onExit}
+            className="px-3 py-1.5 rounded-lg bg-slate-950/60 hover:bg-slate-950/80 border border-white/20 text-white text-sm font-semibold transition-colors"
+          >
+            ← Thoát
+          </button>
+
+          {(phase === 'playing' || phase === 'paused') && (
+            <div className="hidden sm:flex items-center gap-4 text-sm drop-shadow-[0_1px_3px_rgba(8,47,73,0.85)]">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-sky-100/80 text-xs uppercase tracking-wider">Điểm</span>
+                <span className="font-display-scifi text-lg font-bold text-white tabular-nums">
+                  {hud.score.toLocaleString()}
+                </span>
+              </div>
+              <span className="text-white/35">/</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-sky-100/80 text-xs uppercase tracking-wider">Đã vỡ</span>
+                <span className="font-display-scifi text-lg font-bold text-cyan-200 tabular-nums">
+                  {hud.popped}
+                </span>
+              </div>
+              {hud.combo >= 4 && (
+                <>
+                  <span className="text-white/35">/</span>
+                  <span className="font-display-scifi text-sm font-bold text-amber-200 tabular-nums">
+                    Chuỗi ×{hud.combo}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Lives Indicator + Gear Settings */}
+        <div className="flex items-center gap-3 pointer-events-auto relative">
+          {(phase === 'playing' || phase === 'paused') && (
+            <div className="flex items-center gap-2.5 bg-slate-950/65 border border-white/20 px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-semibold uppercase tracking-wider text-sky-100">
+                Mạng
+              </span>
+              <div
+                className="flex items-center gap-1.5"
+                aria-label={`Còn ${hud.lives} trên ${hud.maxLives} mạng`}
+              >
+                {Array.from({ length: hud.maxLives }).map((_, idx) => {
+                  const active = idx < hud.lives;
+                  const orbClass =
+                    hud.lives <= 1
+                      ? 'bg-rose-400 border-rose-200 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
+                      : hud.lives === 2 && hud.maxLives > 2
+                      ? 'bg-amber-300 border-amber-100 shadow-[0_0_8px_rgba(252,211,77,0.8)]'
+                      : 'bg-cyan-300 border-white/90 shadow-[0_0_8px_rgba(103,232,249,0.85)]';
+                  return (
+                    <span
+                      key={idx}
+                      className={`h-3 w-3 rounded-full border transition-all duration-200 ${
+                        active ? orbClass : 'bg-slate-800/80 border-slate-600/60'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <span
+                className={`font-mono text-xs font-bold tabular-nums ${
+                  hud.lives <= 1
+                    ? 'text-rose-300'
+                    : hud.lives === 2 && hud.maxLives > 2
+                    ? 'text-amber-200'
+                    : 'text-cyan-200'
+                }`}
+              >
+                {hud.lives}/{hud.maxLives}
+              </span>
+              {livesStatusLabel && (
+                <span
+                  className={`text-[11px] font-bold uppercase tracking-wide ${
+                    hud.lives <= 1 ? 'text-rose-300' : 'text-amber-200'
+                  }`}
+                >
+                  • {livesStatusLabel}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Single Consolidated Gear Settings / Pause Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (phase === 'playing') {
+                setPhase('paused');
+              } else if (phase === 'paused') {
+                setPhase('playing');
+              } else {
+                setSettingsOpen((o) => !o);
+              }
+            }}
+            title={phase === 'playing' ? 'Tạm dừng & Cài đặt (Esc)' : 'Cài đặt âm thanh'}
+            aria-label={phase === 'playing' ? 'Tạm dừng và cài đặt' : 'Cài đặt'}
+            className={`p-2 rounded-lg border transition-colors ${
+              phase === 'paused' || settingsOpen
+                ? 'bg-cyan-400/25 border-cyan-300 text-white'
+                : 'bg-slate-950/60 hover:bg-slate-950/80 border-white/20 text-white'
+            }`}
+          >
+            <GearIcon className="w-5 h-5" />
+          </button>
+
+          {/* Compact Sound Settings Popover (Menu / Game Over) */}
+          {settingsOpen && (phase === 'menu' || phase === 'gameover') && (
+            <div className="absolute right-0 top-12 w-56 rounded-xl bg-slate-950/92 border border-sky-300/30 shadow-2xl p-3.5 z-50">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-slate-100">Âm thanh</span>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${
+                    !muted
+                      ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {muted ? 'Đang Tắt' : 'Đang Bật'}
+                </button>
+              </div>
+              <p className="mt-2.5 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                Nhấn <kbd className="px-1 py-0.5 rounded bg-slate-800 text-slate-200 font-mono">ESC</kbd> khi đang chơi để tạm dừng.
+              </p>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* TITLE & DIFFICULTY MENU OVERLAY */}
+      {phase === 'menu' && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/45 p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-slate-950/82 border border-sky-300/30 shadow-2xl p-6 sm:p-8 text-center">
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-cyan-300 mb-2">
+              Đại Dương Ánh Nắng
+            </p>
+            <h1 className="font-display-scifi text-3xl sm:text-4xl font-bold text-white tracking-wide">
+              Bong Bóng Từ Vựng
+            </h1>
+            <p className="mt-2 text-sm text-sky-100/85">
+              Gõ chính xác từ bên trong bong bóng trước khi chúng nổi lên mặt nước. Bong bóng Vàng tặng điểm ×2 và hồi 1 mạng.
+            </p>
+
+            {/* 5 Difficulty Selector Buttons */}
+            <div className="mt-6 grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {DIFFICULTY_LIST.map((cfg) => {
+                const selected = difficulty === cfg.id;
+                return (
+                  <button
+                    key={cfg.id}
+                    type="button"
+                    onClick={() => setDifficulty(cfg.id)}
+                    className={`rounded-xl px-2.5 py-2.5 border text-center transition-all ${
+                      selected
+                        ? 'bg-cyan-400/20 border-cyan-300 text-white shadow-[0_0_16px_rgba(34,211,238,0.28)]'
+                        : 'bg-slate-900/75 border-slate-700/80 text-slate-300 hover:border-sky-400/50 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-sm font-bold leading-tight">{cfg.label}</div>
+                    <div className="mt-1 text-[11px] font-mono text-sky-200/75 tabular-nums">
+                      {(highScores[cfg.id] ?? 0) > 0
+                        ? highScores[cfg.id].toLocaleString()
+                        : '—'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 flex items-center justify-center gap-3 text-xs text-sky-100/85">
+              <span>{currentDiffCfg.subtitle}</span>
+              <span className="text-slate-600">•</span>
+              <span className="font-mono text-amber-300 tabular-nums">
+                Kỷ lục: {(highScores[difficulty] ?? 0).toLocaleString()}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => startGame(difficulty)}
+              className="mt-6 w-full py-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 active:bg-cyan-500 text-slate-950 font-display-scifi text-lg font-bold tracking-wider uppercase shadow-[0_0_24px_rgba(34,211,238,0.38)] transition-colors"
+            >
+              Bắt Đầu
+            </button>
+
+            <p className="mt-4 text-xs text-slate-400">
+              Gõ trực tiếp trên bàn phím • <span className="font-mono text-slate-200">Backspace</span> để xóa ký tự • <span className="font-mono text-slate-200">ESC</span> để tạm dừng
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ESC PAUSE MODAL */}
+      {phase === 'paused' && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-slate-950/92 border border-sky-300/35 shadow-2xl p-6 text-center">
+            <h2 className="font-display-scifi text-2xl font-bold text-white tracking-wide">
+              Tạm Dừng
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Độ khó: <span className="text-cyan-300 font-semibold">{currentDiffCfg.label}</span> • Điểm{' '}
+              <span className="font-mono text-slate-200 tabular-nums">
+                {hud.score.toLocaleString()}
+              </span>
+            </p>
+
+            <div className="mt-5 flex items-center justify-between px-4 py-3 rounded-xl bg-slate-900/90 border border-slate-800">
+              <span className="text-sm font-semibold text-slate-200">Âm thanh hiệu ứng</span>
+              <button
+                type="button"
+                onClick={toggleMute}
+                className={`px-3.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                  !muted
+                    ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {muted ? 'Tắt' : 'Bật'}
+              </button>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPhase('playing')}
+                className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display-scifi font-bold tracking-wide transition-colors"
+              >
+                Tiếp Tục (Esc)
+              </button>
+              <button
+                type="button"
+                onClick={() => startGame(difficulty)}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-semibold transition-colors"
+              >
+                Chơi Lại
+              </button>
+              <button
+                type="button"
+                onClick={returnToMenu}
+                className="w-full py-2.5 rounded-xl bg-transparent hover:bg-slate-900 border border-slate-700/80 text-slate-300 hover:text-white text-sm font-semibold transition-colors"
+              >
+                Đổi Độ Khó
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GAME OVER SUMMARY OVERLAY */}
+      {phase === 'gameover' && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slate-950/92 border border-sky-300/35 shadow-2xl p-6 sm:p-7 text-center">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-rose-300">
+              Bong Bóng Đã Bay Mất
+            </p>
+            <h2 className="mt-1 font-display-scifi text-3xl font-bold text-white">
+              Kết Thúc Màn Chơi
+            </h2>
+
+            {isNewRecord && (
+              <p className="mt-2 font-display-scifi text-xs font-bold uppercase tracking-[0.18em] text-amber-300">
+                ★ Kỷ Lục Mới ({currentDiffCfg.label}) ★
+              </p>
+            )}
+
+            <div className="mt-5 py-4 px-4 rounded-xl bg-slate-900/90 border border-slate-800">
+              <div className="text-xs uppercase tracking-wider text-slate-400">Tổng Điểm</div>
+              <div className="mt-1 font-display-scifi text-4xl font-bold text-cyan-300 tabular-nums">
+                {hud.score.toLocaleString()}
+              </div>
+              <div className="mt-1 text-xs text-slate-400 font-mono tabular-nums">
+                Kỷ lục {currentDiffCfg.label}: {(highScores[difficulty] ?? 0).toLocaleString()}
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <div className="rounded-lg bg-slate-900/75 border border-slate-800/80 py-2.5 px-3">
+                <div className="text-[11px] text-slate-400">Bong bóng đã vỡ</div>
+                <div className="font-display-scifi text-lg font-bold text-emerald-300 tabular-nums">
+                  {hud.popped}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-900/75 border border-slate-800/80 py-2.5 px-3">
+                <div className="text-[11px] text-slate-400">Chuỗi dài nhất</div>
+                <div className="font-display-scifi text-lg font-bold text-amber-300 tabular-nums">
+                  ×{hud.bestCombo}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => startGame(difficulty)}
+                className="flex-1 py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display-scifi font-bold tracking-wide transition-colors"
+              >
+                Chơi Lại
+              </button>
+              <button
+                type="button"
+                onClick={returnToMenu}
+                className="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-semibold transition-colors"
+              >
+                Đổi Độ Khó
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

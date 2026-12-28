@@ -1,7 +1,8 @@
 export type WordMode = 'vi_no_accent' | 'vi_accent' | 'en';
-export type DifficultyLevel = 'easy' | 'normal' | 'hard';
+export type DifficultyLevel = 'very_easy' | 'easy' | 'normal' | 'hard' | 'extreme';
 
 // Curated word pools segmented by mode and length/complexity
+// 100% single words (no spaces) for Very Easy & quick targets
 const VI_NO_ACCENT_SHORT = [
   'sao', 'bay', 'tia', 'lua', 'gio', 'may', 'troi', 'bien', 'nui', 'dat',
   'anh', 'den', 'xanh', 'vang', 'tim', 'bac', 'kim', 'ngoc', 'song', 'phao',
@@ -9,6 +10,8 @@ const VI_NO_ACCENT_SHORT = [
   'khoa', 'muc', 'tieu', 'khi', 'nang', 'luc', 'sieu', 'toc', 'quay', 'xoay',
   'phim', 'ngon', 'go', 'chuan', 'dung', 'diem', 'tang', 'cap', 'khien', 'giap',
   'vong', 'ham', 'cua', 'cong', 'duong', 'tram', 'tau', 'canh', 'duoi', 'dong',
+  'hoa', 'la', 'cay', 'song', 'suoi', 'mua', 'nang', 'dem', 'ngay', 'sang',
+  'toi', 'lanh', 'am', 'nong', 'mat', 'em', 'vui', 'dep', 'tot', 'hay',
 ];
 
 const VI_NO_ACCENT_MEDIUM = [
@@ -202,40 +205,41 @@ export function pickWordForTarget(
   let pool: string[];
 
   if (mode === 'vi_no_accent') {
-    if (kind === 'mine') {
+    if (difficulty === 'very_easy' || difficulty === 'easy' || difficulty === 'normal') {
+      // Cực dễ, Dễ, Trung bình: 100% single words only (even for boss and cruisers)
       pool = VI_NO_ACCENT_SHORT;
-    } else if (kind === 'boss') {
-      pool = difficulty === 'easy' ? VI_NO_ACCENT_MEDIUM : VI_NO_ACCENT_HARD;
-    } else if (difficulty === 'easy') {
+    } else if (kind === 'mine') {
       pool = VI_NO_ACCENT_SHORT;
-    } else if (difficulty === 'normal') {
-      pool = kind === 'cruiser' ? VI_NO_ACCENT_MEDIUM : [...VI_NO_ACCENT_SHORT, ...VI_NO_ACCENT_MEDIUM];
+    } else if (difficulty === 'hard') {
+      // Khó (softened): mix of single and short 2-word phrases
+      pool =
+        kind === 'boss' || kind === 'cruiser'
+          ? [...VI_NO_ACCENT_SHORT, ...VI_NO_ACCENT_MEDIUM]
+          : [...VI_NO_ACCENT_SHORT, ...VI_NO_ACCENT_SHORT, ...VI_NO_ACCENT_MEDIUM];
     } else {
-      pool = kind === 'cruiser' ? VI_NO_ACCENT_HARD : [...VI_NO_ACCENT_MEDIUM, ...VI_NO_ACCENT_HARD];
+      // Siêu khó (softened): mostly 2-word phrases, occasional 3-word phrase on boss
+      pool =
+        kind === 'boss'
+          ? [...VI_NO_ACCENT_MEDIUM, ...VI_NO_ACCENT_HARD]
+          : kind === 'cruiser'
+          ? VI_NO_ACCENT_MEDIUM
+          : [...VI_NO_ACCENT_SHORT, ...VI_NO_ACCENT_MEDIUM];
     }
   } else if (mode === 'vi_accent') {
-    if (kind === 'mine') {
+    if (difficulty === 'very_easy' || difficulty === 'easy' || difficulty === 'normal' || kind === 'mine') {
       pool = VI_ACCENT_SHORT;
-    } else if (kind === 'boss') {
-      pool = difficulty === 'easy' ? VI_ACCENT_MEDIUM : VI_ACCENT_HARD;
-    } else if (difficulty === 'easy') {
-      pool = VI_ACCENT_SHORT;
-    } else if (difficulty === 'normal') {
-      pool = kind === 'cruiser' ? VI_ACCENT_MEDIUM : [...VI_ACCENT_SHORT, ...VI_ACCENT_MEDIUM];
+    } else if (difficulty === 'hard') {
+      pool = [...VI_ACCENT_SHORT, ...VI_ACCENT_MEDIUM];
     } else {
-      pool = kind === 'cruiser' ? VI_ACCENT_HARD : [...VI_ACCENT_MEDIUM, ...VI_ACCENT_HARD];
+      pool = kind === 'boss' ? [...VI_ACCENT_MEDIUM, ...VI_ACCENT_HARD] : VI_ACCENT_MEDIUM;
     }
   } else {
-    if (kind === 'mine') {
+    if (difficulty === 'very_easy' || difficulty === 'easy' || difficulty === 'normal' || kind === 'mine') {
       pool = EN_SHORT;
-    } else if (kind === 'boss') {
-      pool = difficulty === 'easy' ? EN_MEDIUM : EN_HARD;
-    } else if (difficulty === 'easy') {
-      pool = EN_SHORT;
-    } else if (difficulty === 'normal') {
-      pool = kind === 'cruiser' ? EN_MEDIUM : [...EN_SHORT, ...EN_MEDIUM];
+    } else if (difficulty === 'hard') {
+      pool = [...EN_SHORT, ...EN_MEDIUM];
     } else {
-      pool = kind === 'cruiser' ? EN_HARD : [...EN_MEDIUM, ...EN_HARD];
+      pool = kind === 'boss' ? [...EN_MEDIUM, ...EN_HARD] : EN_MEDIUM;
     }
   }
 
@@ -254,7 +258,21 @@ export function pickBossWordSequence(
   difficulty: DifficultyLevel,
   wave: number
 ): string[] {
-  const count = Math.min(4 + Math.floor((wave - 1) / 2), 6);
+  let count: number;
+  if (difficulty === 'very_easy') {
+    // Cực dễ: Boss always has 2 HP (2 single words)
+    count = 2;
+  } else if (difficulty === 'easy' || difficulty === 'normal') {
+    // Dễ & Trung bình: Boss always has 3 HP (3 single words)
+    count = 3;
+  } else if (difficulty === 'hard') {
+    // Khó (softened): Boss has 4 HP
+    count = 4;
+  } else {
+    // Siêu khó (softened): Boss has 4-5 HP
+    count = Math.min(4 + Math.floor((wave - 1) / 3), 5);
+  }
+
   const words: string[] = [];
   const used = new Set<string>();
   const emptySet = new Set<string>();

@@ -233,6 +233,49 @@ class HyperWarpAudioEngine {
     }
   }
 
+  public playMissileLaunch(side: -1 | 1 = -1) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const pitchShift = side < 0 ? 0 : 95;
+
+    // Single rocket exhaust ignition whoosh
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1650 + pitchShift, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+    filter.Q.setValueAtTime(1.8, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.14, now + 0.025);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.36);
+
+    // High-tech single missile launch chirp
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(470 + pitchShift, now);
+    osc.frequency.exponentialRampToValueAtTime(1180 + pitchShift, now + 0.13);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.3);
+
+    oGain.gain.setValueAtTime(0.075, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.31);
+
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
   public playOverdriveUp(tier: number) {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -264,115 +307,143 @@ class HyperWarpAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
-    const detonateAt = now + 0.28;
+    const detonateAt = now + 0.42;
+    const aftershockAt = now + 0.66;
 
-    // 1. Phase 1 (0 -> 0.28s): Singularity implosion charge-up sweep
+    // 1. Phase 1a (0 -> 0.24s): Singularity bomb launch thrust whoosh
+    const launchOsc = ctx.createOscillator();
+    const launchGain = ctx.createGain();
+    launchOsc.type = 'sawtooth';
+    launchOsc.frequency.setValueAtTime(520, now);
+    launchOsc.frequency.exponentialRampToValueAtTime(160, now + 0.22);
+    launchGain.gain.setValueAtTime(0.14, now);
+    launchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    launchOsc.connect(launchGain);
+    launchGain.connect(ctx.destination);
+    launchOsc.start(now);
+    launchOsc.stop(now + 0.25);
+
+    // 2. Phase 1b (0.14 -> 0.39s): Rising singularity implosion whine + 30ms seismic silence before BOOM
     const chargeOsc = ctx.createOscillator();
     const chargeSub = ctx.createOscillator();
     const chargeGain = ctx.createGain();
     const chargeFilter = ctx.createBiquadFilter();
 
     chargeOsc.type = 'sawtooth';
-    chargeOsc.frequency.setValueAtTime(140, now);
-    chargeOsc.frequency.exponentialRampToValueAtTime(1180, detonateAt);
+    chargeOsc.frequency.setValueAtTime(150, now + 0.1);
+    chargeOsc.frequency.exponentialRampToValueAtTime(1480, detonateAt - 0.03);
 
     chargeSub.type = 'triangle';
-    chargeSub.frequency.setValueAtTime(70, now);
-    chargeSub.frequency.exponentialRampToValueAtTime(590, detonateAt);
+    chargeSub.frequency.setValueAtTime(75, now + 0.1);
+    chargeSub.frequency.exponentialRampToValueAtTime(740, detonateAt - 0.03);
 
     chargeFilter.type = 'bandpass';
-    chargeFilter.frequency.setValueAtTime(320, now);
-    chargeFilter.frequency.exponentialRampToValueAtTime(2800, detonateAt);
-    chargeFilter.Q.setValueAtTime(3.2, now);
+    chargeFilter.frequency.setValueAtTime(340, now + 0.1);
+    chargeFilter.frequency.exponentialRampToValueAtTime(3200, detonateAt - 0.03);
+    chargeFilter.Q.setValueAtTime(3.6, now + 0.1);
 
-    chargeGain.gain.setValueAtTime(0.015, now);
-    chargeGain.gain.exponentialRampToValueAtTime(0.24, detonateAt - 0.02);
-    chargeGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 0.05);
+    chargeGain.gain.setValueAtTime(0.001, now + 0.1);
+    chargeGain.gain.exponentialRampToValueAtTime(0.25, detonateAt - 0.04);
+    chargeGain.gain.exponentialRampToValueAtTime(0.001, detonateAt - 0.015);
 
     chargeOsc.connect(chargeFilter);
     chargeSub.connect(chargeFilter);
     chargeFilter.connect(chargeGain);
     chargeGain.connect(ctx.destination);
 
-    chargeOsc.start(now);
-    chargeSub.start(now);
-    chargeOsc.stop(detonateAt + 0.06);
-    chargeSub.stop(detonateAt + 0.06);
+    chargeOsc.start(now + 0.1);
+    chargeSub.start(now + 0.1);
+    chargeOsc.stop(detonateAt);
+    chargeSub.stop(detonateAt);
 
-    // 2. Phase 2 (0.28s): Colossal seismic sub-bass drop
+    // 3. Phase 2 (0.42s): COLOSSAL SEISMIC SUB-BASS DROP
     const subDrop = ctx.createOscillator();
     const subGain = ctx.createGain();
     subDrop.type = 'sine';
-    subDrop.frequency.setValueAtTime(175, detonateAt);
-    subDrop.frequency.exponentialRampToValueAtTime(28, detonateAt + 1.35);
+    subDrop.frequency.setValueAtTime(195, detonateAt);
+    subDrop.frequency.exponentialRampToValueAtTime(24, detonateAt + 1.55);
 
-    subGain.gain.setValueAtTime(0.001, detonateAt - 0.01);
-    subGain.gain.linearRampToValueAtTime(0.38, detonateAt + 0.015);
-    subGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 1.45);
+    subGain.gain.setValueAtTime(0.001, detonateAt - 0.008);
+    subGain.gain.linearRampToValueAtTime(0.42, detonateAt + 0.014);
+    subGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 1.65);
 
     subDrop.connect(subGain);
     subGain.connect(ctx.destination);
-    subDrop.start(detonateAt - 0.01);
-    subDrop.stop(detonateAt + 1.48);
+    subDrop.start(detonateAt - 0.008);
+    subDrop.stop(detonateAt + 1.68);
 
-    // Secondary gritty plasma punch
+    // Gritty plasma core blast punch
     const punchOsc = ctx.createOscillator();
     const punchFilter = ctx.createBiquadFilter();
     const punchGain = ctx.createGain();
     punchOsc.type = 'sawtooth';
-    punchOsc.frequency.setValueAtTime(240, detonateAt);
-    punchOsc.frequency.exponentialRampToValueAtTime(36, detonateAt + 0.85);
+    punchOsc.frequency.setValueAtTime(260, detonateAt);
+    punchOsc.frequency.exponentialRampToValueAtTime(32, detonateAt + 0.95);
 
     punchFilter.type = 'lowpass';
-    punchFilter.frequency.setValueAtTime(1800, detonateAt);
-    punchFilter.frequency.exponentialRampToValueAtTime(95, detonateAt + 0.9);
-    punchFilter.Q.setValueAtTime(2.8, detonateAt);
+    punchFilter.frequency.setValueAtTime(2200, detonateAt);
+    punchFilter.frequency.exponentialRampToValueAtTime(85, detonateAt + 1.0);
+    punchFilter.Q.setValueAtTime(3.0, detonateAt);
 
-    punchGain.gain.setValueAtTime(0.22, detonateAt);
-    punchGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 0.92);
+    punchGain.gain.setValueAtTime(0.26, detonateAt);
+    punchGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 1.02);
 
     punchOsc.connect(punchFilter);
     punchFilter.connect(punchGain);
     punchGain.connect(ctx.destination);
     punchOsc.start(detonateAt);
-    punchOsc.stop(detonateAt + 0.95);
+    punchOsc.stop(detonateAt + 1.05);
 
-    // 3. Thunderous supernova explosion roar (sweeping lowpass noise)
+    // 4. Thunderous supernova explosion roar (sweeping lowpass noise)
     const roarNoise = ctx.createBufferSource();
     roarNoise.buffer = this.noiseBuffer;
     const roarFilter = ctx.createBiquadFilter();
     roarFilter.type = 'lowpass';
-    roarFilter.frequency.setValueAtTime(4200, detonateAt);
-    roarFilter.frequency.exponentialRampToValueAtTime(130, detonateAt + 1.55);
+    roarFilter.frequency.setValueAtTime(4800, detonateAt);
+    roarFilter.frequency.exponentialRampToValueAtTime(110, detonateAt + 1.7);
 
     const roarGain = ctx.createGain();
-    roarGain.gain.setValueAtTime(0.001, detonateAt - 0.01);
-    roarGain.gain.linearRampToValueAtTime(0.32, detonateAt + 0.02);
-    roarGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 1.6);
+    roarGain.gain.setValueAtTime(0.001, detonateAt - 0.008);
+    roarGain.gain.linearRampToValueAtTime(0.36, detonateAt + 0.02);
+    roarGain.gain.exponentialRampToValueAtTime(0.001, detonateAt + 1.75);
 
     roarNoise.connect(roarFilter);
     roarFilter.connect(roarGain);
     roarGain.connect(ctx.destination);
-    roarNoise.start(detonateAt - 0.01);
-    roarNoise.stop(detonateAt + 1.65);
+    roarNoise.start(detonateAt - 0.008);
+    roarNoise.stop(detonateAt + 1.78);
 
-    // 4. High-energy crystalline EMP shockwave shimmer tail
-    const shimmerFreqs = [523.25, 783.99, 1046.5, 1567.98];
+    // 5. Delayed Secondary Aftershock Boom (0.66s)
+    const afterSub = ctx.createOscillator();
+    const afterGain = ctx.createGain();
+    afterSub.type = 'sine';
+    afterSub.frequency.setValueAtTime(140, aftershockAt);
+    afterSub.frequency.exponentialRampToValueAtTime(28, aftershockAt + 0.9);
+    afterGain.gain.setValueAtTime(0.001, aftershockAt);
+    afterGain.gain.linearRampToValueAtTime(0.28, aftershockAt + 0.02);
+    afterGain.gain.exponentialRampToValueAtTime(0.001, aftershockAt + 0.95);
+    afterSub.connect(afterGain);
+    afterGain.connect(ctx.destination);
+    afterSub.start(aftershockAt);
+    afterSub.stop(aftershockAt + 0.98);
+
+    // 6. Crystalline EMP shockwave harmonic shimmer tail
+    const shimmerFreqs = [523.25, 783.99, 1046.5, 1567.98, 2093.0];
     shimmerFreqs.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      const t = detonateAt + idx * 0.025;
+      const t = detonateAt + idx * 0.028;
       osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.52, t + 1.05);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.48, t + 1.25);
 
-      gain.gain.setValueAtTime(0.065, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+      gain.gain.setValueAtTime(0.068, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 1.3);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 1.15);
+      osc.stop(t + 1.34);
     });
   }
 

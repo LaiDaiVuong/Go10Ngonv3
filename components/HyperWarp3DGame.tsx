@@ -22,6 +22,7 @@ import {
   createPlasmaMineModel,
   createEscortCruiserModel,
   createBossDreadnoughtModel,
+  createBossMissileModel,
   createSpaceFieldSystem,
   createTargetLockReticle,
   createSupernovaRig,
@@ -59,21 +60,27 @@ const DEFAULT_SAVED_DATA: SavedHyperWarpData = {
   builtInTelex: false,
 };
 
+const VALID_DIFFICULTIES: DifficultyLevel[] = ['very_easy', 'easy', 'normal', 'hard', 'extreme'];
+
 function loadSavedData(): SavedHyperWarpData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SAVED_DATA;
     const parsed = JSON.parse(raw) as Partial<SavedHyperWarpData>;
+    const savedDiff =
+      parsed.difficulty && VALID_DIFFICULTIES.includes(parsed.difficulty)
+        ? parsed.difficulty
+        : 'normal';
     return {
       highScores: {
         ...DEFAULT_SAVED_DATA.highScores,
         ...(parsed.highScores || {}),
       },
-      wordMode: parsed.wordMode || 'vi_no_accent',
-      difficulty: parsed.difficulty || 'normal',
+      wordMode: 'vi_no_accent',
+      difficulty: savedDiff,
       muted: Boolean(parsed.muted),
       cameraMode: parsed.cameraMode || 'chase',
-      builtInTelex: Boolean(parsed.builtInTelex),
+      builtInTelex: false,
     };
   } catch {
     return DEFAULT_SAVED_DATA;
@@ -109,6 +116,26 @@ interface EnemyEntity {
   dying: boolean;
   bossAttackTimer?: number;
   bossMaxAttackTime?: number;
+  bossTargetZ?: number;
+  bossSalvoRemaining?: number;
+  bossSalvoShotTimer?: number;
+  bossNextSide?: -1 | 1;
+}
+
+// Non-targetable, uninterceptable Boss flank homing missile (no word label)
+interface BossMissile {
+  id: number;
+  rig: TargetVisualRig;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  speed: number;
+  age: number;
+  side: -1 | 1;
+  trailTimer: number;
 }
 
 // Lightweight React snapshot for DOM word labels
@@ -165,6 +192,8 @@ interface SupernovaFX {
   active: boolean;
   age: number;
   detonated: boolean;
+  aftershockFired: boolean;
+  launchPos: THREE.Vector3;
   origin: THREE.Vector3;
   blastRadius: number;
   hitEnemyIds: Set<number>;
@@ -202,17 +231,15 @@ const _colorMagenta = new THREE.Color(0xd946ef);
 const _colorRed = new THREE.Color(0xef4444);
 const _targetAccent = new THREE.Color(0x06b6d4);
 
-const WORD_MODE_LABELS: Record<WordMode, string> = {
-  vi_no_accent: 'Tiếng Việt không dấu',
-  vi_accent: 'Tiếng Việt có dấu',
-  en: 'Tiếng Anh',
-};
-
 const DIFFICULTY_LABELS: Record<DifficultyLevel, string> = {
+  very_easy: 'Cực dễ',
   easy: 'Dễ',
   normal: 'Trung bình',
   hard: 'Khó',
+  extreme: 'Siêu khó',
 };
+
+const DIFFICULTY_ORDER: DifficultyLevel[] = ['very_easy', 'easy', 'normal', 'hard', 'extreme'];
 
 const OVERDRIVE_MULTIPLIERS = [1, 2, 3, 4];
 
@@ -220,11 +247,12 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
   const initialSaved = useRef<SavedHyperWarpData>(loadSavedData());
 
   const [phase, setPhase] = useState<GamePhase>('menu');
-  const [wordMode, setWordMode] = useState<WordMode>(initialSaved.current.wordMode);
+  const wordMode: WordMode = 'vi_no_accent';
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialSaved.current.difficulty);
   const [muted, setMuted] = useState<boolean>(initialSaved.current.muted);
   const [cameraMode, setCameraMode] = useState<CameraMode>(initialSaved.current.cameraMode);
-  const [builtInTelex, setBuiltInTelex] = useState<boolean>(initialSaved.current.builtInTelex);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const builtInTelex = false;
   const [highScores, setHighScores] = useState<Record<WordMode, number>>(
     initialSaved.current.highScores
   );
@@ -257,10 +285,11 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     bannerTone: 'cyan',
   });
 
-  // Refs for isolated WebGL canvas, DOM word labels, radial flash, and input
+  // Refs for isolated WebGL canvas, DOM word labels, radial flash & shockwave ring, and input
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const novaFlashRef = useRef<HTMLDivElement | null>(null);
+  const novaRingHudRef = useRef<HTMLDivElement | null>(null);
   const labelElementRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const completeEnemyWordRef = useRef<(enemy: EnemyEntity, fromNova?: boolean) => void>(() => {});
   const isComposingRef = useRef(false);
@@ -303,6 +332,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     bannerText: null as string | null,
     bannerTone: 'cyan' as 'cyan' | 'amber' | 'red',
     enemies: [] as EnemyEntity[],
+    bossMissiles: [] as BossMissile[],
     lasers: [] as LaserBolt[],
     shockwaves: [] as ShockwaveFX[],
     debris: [] as DebrisParticle[],
@@ -593,6 +623,12 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       disposeObject3D(e.rig.group);
     });
     g.enemies = [];
+
+    g.bossMissiles.forEach((m) => {
+      if (g.scene) g.scene.remove(m.rig.group);
+      disposeObject3D(m.rig.group);
+    });
+    g.bossMissiles = [];
     labelElementRefs.current.clear();
 
     g.lasers.forEach((l) => {
@@ -615,6 +651,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       g.supernova.active = false;
       g.supernova.age = 0;
       g.supernova.detonated = false;
+      g.supernova.aftershockFired = false;
       g.supernova.blastRadius = 0;
       g.supernova.hitEnemyIds.clear();
       g.supernova.rig.reset();
@@ -623,6 +660,10 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     g.novaFovKick = 0;
     if (novaFlashRef.current) {
       novaFlashRef.current.style.opacity = '0';
+    }
+    if (novaRingHudRef.current) {
+      novaRingHudRef.current.style.opacity = '0';
+      novaRingHudRef.current.style.transform = 'translate(-50%, -50%) scale(0.05)';
     }
 
     g.lockedTargetId = null;
@@ -666,19 +707,68 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       let bossMaxAttackTime: number | undefined;
 
       const diffSpeedMult =
-        g.difficulty === 'easy' ? 0.72 : g.difficulty === 'normal' ? 1.0 : 1.32;
-      const waveSpeedBonus = (g.wave - 1) * 1.05;
+        g.difficulty === 'very_easy'
+          ? 0.44
+          : g.difficulty === 'easy'
+          ? 0.58
+          : g.difficulty === 'normal'
+          ? 0.74
+          : g.difficulty === 'hard'
+          ? 0.88
+          : 1.04;
+      const waveSpeedBonus =
+        (g.wave - 1) *
+        (g.difficulty === 'very_easy'
+          ? 0.35
+          : g.difficulty === 'easy'
+          ? 0.5
+          : g.difficulty === 'normal'
+          ? 0.65
+          : g.difficulty === 'hard'
+          ? 0.72
+          : 0.85);
+
+      let bossTargetZ: number | undefined;
 
       if (kind === 'boss') {
         words = pickBossWordSequence(g.wordMode, g.difficulty, g.wave);
         rig = createBossDreadnoughtModel(g.hullTex, words.length);
-        x = (Math.random() - 0.5) * 14;
-        y = 3.5;
-        z = -110;
-        speed = 26;
-        labelOffsetY = 4.6;
-        bossMaxAttackTime = g.difficulty === 'easy' ? 18 : g.difficulty === 'normal' ? 14 : 11;
-        bossAttackTimer = bossMaxAttackTime;
+        x = (Math.random() - 0.5) * 12;
+        y = 3.2;
+        z = -95;
+        speed =
+          g.difficulty === 'very_easy'
+            ? 22
+            : g.difficulty === 'easy'
+            ? 24
+            : g.difficulty === 'normal'
+            ? 26
+            : g.difficulty === 'hard'
+            ? 28
+            : 30;
+        labelOffsetY = 4.2;
+        bossMaxAttackTime =
+          g.difficulty === 'very_easy'
+            ? 8.0
+            : g.difficulty === 'easy'
+            ? 7.0
+            : g.difficulty === 'normal'
+            ? 6.2
+            : g.difficulty === 'hard'
+            ? 5.6
+            : 5.0;
+        // Start first sequential flank missile salvo shortly after entering combat zone
+        bossAttackTimer =
+          g.difficulty === 'very_easy'
+            ? 3.0
+            : g.difficulty === 'easy'
+            ? 2.6
+            : g.difficulty === 'normal'
+            ? 2.3
+            : g.difficulty === 'hard'
+            ? 2.0
+            : 1.7;
+        bossTargetZ = -36;
       } else {
         // Multi-directional open-space spawn sectors (left, right, high dive, low ambush, diagonals, deep center)
         const sector = Math.floor(Math.random() * 6);
@@ -718,20 +808,29 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         if (kind === 'mine') {
           words = [pickWordForTarget(g.wordMode, g.difficulty, 'mine', activeFirstLetters)];
           rig = createPlasmaMineModel();
-          speed = (11.8 + waveSpeedBonus) * diffSpeedMult;
-          labelOffsetY = 1.65;
+          speed = (11.2 + waveSpeedBonus) * diffSpeedMult;
+          labelOffsetY = 1.45;
         } else if (kind === 'cruiser') {
           const w1 = pickWordForTarget(g.wordMode, g.difficulty, 'cruiser', activeFirstLetters);
-          const w2 = pickWordForTarget(g.wordMode, g.difficulty, 'asteroid', activeFirstLetters);
-          words = [w1, w2];
+          if (
+            g.difficulty === 'very_easy' ||
+            g.difficulty === 'easy' ||
+            g.difficulty === 'normal'
+          ) {
+            // Cực dễ, Dễ, Trung bình: all regular enemies have strictly 1 HP (single word)
+            words = [w1];
+          } else {
+            const w2 = pickWordForTarget(g.wordMode, g.difficulty, 'asteroid', activeFirstLetters);
+            words = [w1, w2];
+          }
           rig = createEscortCruiserModel(g.hullTex);
-          speed = (8.6 + waveSpeedBonus * 0.8) * diffSpeedMult;
-          labelOffsetY = 2.0;
+          speed = (8.4 + waveSpeedBonus * 0.8) * diffSpeedMult;
+          labelOffsetY = 1.8;
         } else {
           words = [pickWordForTarget(g.wordMode, g.difficulty, 'asteroid', activeFirstLetters)];
           rig = createAsteroidModel(g.rockTex, 0.95 + Math.random() * 0.34);
-          speed = (9.4 + waveSpeedBonus) * diffSpeedMult;
-          labelOffsetY = 2.15;
+          speed = (9.2 + waveSpeedBonus) * diffSpeedMult;
+          labelOffsetY = 1.85;
         }
 
         // Compute normalized 3D converging velocity vector toward the starfighter
@@ -770,6 +869,10 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         dying: false,
         bossAttackTimer,
         bossMaxAttackTime,
+        bossTargetZ,
+        bossSalvoRemaining: kind === 'boss' ? 0 : undefined,
+        bossSalvoShotTimer: kind === 'boss' ? 0 : undefined,
+        bossNextSide: kind === 'boss' ? (Math.random() < 0.5 ? -1 : 1) : undefined,
       };
 
       g.enemies.push(entity);
@@ -777,6 +880,62 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       syncHudSnapshot();
     },
     [syncHudSnapshot, syncLabelSnapshots]
+  );
+
+  // Launch a single uninterceptable Boss homing missile from either the left (-1) or right (+1) flank
+  const launchSingleBossMissile = useCallback(
+    (boss: EnemyEntity, side: -1 | 1) => {
+      const g = gameRef.current;
+      if (!g.scene) return;
+
+      const missileSpeed =
+        g.difficulty === 'very_easy'
+          ? 8.0
+          : g.difficulty === 'easy'
+          ? 10.0
+          : g.difficulty === 'normal'
+          ? 12.5
+          : g.difficulty === 'hard'
+          ? 15.0
+          : 18.0;
+
+      const rig = createBossMissileModel();
+      const mx = boss.x + side * 4.4;
+      const my = boss.y + 0.35;
+      const mz = boss.z + 1.4;
+
+      // Stage 1: Blast strongly outward to the chosen flank before curving inward toward the starfighter
+      const vx = side * (16.5 + Math.random() * 3.5);
+      const vy = 2.0 + Math.random() * 2.8;
+      const vz = 1.8;
+
+      rig.group.position.set(mx, my, mz);
+      rig.group.lookAt(mx + vx, my + vy, mz + vz);
+      g.scene.add(rig.group);
+
+      // Fiery ignition burst on that flank's launch bay
+      spawnDebrisBurst(mx, my, mz, 12, 0xfb923c, 0.85);
+      spawnShockwave(mx, my, mz, 0xef4444, 2.4, 0.32);
+
+      g.bossMissiles.push({
+        id: g.nextEntityId++,
+        rig,
+        x: mx,
+        y: my,
+        z: mz,
+        vx,
+        vy,
+        vz,
+        speed: missileSpeed,
+        age: 0,
+        side,
+        trailTimer: 0,
+      });
+
+      g.cameraShake = Math.max(g.cameraShake, 0.25);
+      hyperWarpAudio.playMissileLaunch(side);
+    },
+    [spawnDebrisBurst, spawnShockwave]
   );
 
   // Trigger Game Over & save high score
@@ -848,8 +1007,9 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
             spawnDebrisBurst(worldPos.x, worldPos.y, worldPos.z, 34, 0xf59e0b, 1.35);
             spawnShockwave(worldPos.x, worldPos.y, worldPos.z, 0xf59e0b, 4.8, 0.45);
           }
-          if (enemy.bossMaxAttackTime) {
-            enemy.bossAttackTimer = enemy.bossMaxAttackTime;
+          if (enemy.bossMaxAttackTime && enemy.bossAttackTimer !== undefined) {
+            // Delay next missile salvo slightly on armor break without preventing Boss from attacking
+            enemy.bossAttackTimer = Math.min(enemy.bossMaxAttackTime, enemy.bossAttackTimer + 1.1);
           }
           g.score += 180 * mult;
           g.cameraShake = Math.max(g.cameraShake, 0.55);
@@ -879,11 +1039,11 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       g.score += basePts * mult;
 
       if (!fromNova) {
-        const novaGain = isBoss ? 40 : enemy.kind === 'cruiser' ? 24 : 14;
+        const novaGain = isBoss ? 50 : enemy.kind === 'cruiser' ? 28 : 18;
         const wasReady = g.novaCharge >= 100;
         g.novaCharge = Math.min(100, g.novaCharge + novaGain);
         if (!wasReady && g.novaCharge >= 100) {
-          showBanner('SÓNG XUNG KÍCH NOVA SẴN SÀNG! NHẤN TAB', 'cyan', 2.4);
+          showBanner('SIÊU TÂN TINH NOVA SẴN SÀNG! NHẤN TAB', 'amber', 2.4);
         }
       }
 
@@ -930,6 +1090,15 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       }
 
       if (isBoss) {
+        // Chain-detonate any remaining Boss missiles mid-air when the Boss is defeated
+        g.bossMissiles.forEach((m) => {
+          spawnDebrisBurst(m.x, m.y, m.z, 16, 0xfb923c, 0.9);
+          spawnShockwave(m.x, m.y, m.z, 0xf97316, 3.0, 0.36);
+          if (g.scene) g.scene.remove(m.rig.group);
+          disposeObject3D(m.rig.group);
+        });
+        g.bossMissiles = [];
+
         g.bossesDefeated += 1;
         g.wave += 1;
         g.waveKills = 0;
@@ -961,38 +1130,48 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     completeEnemyWordRef.current = completeEnemyWord;
   }, [completeEnemyWord]);
 
-  // Activate 3-Stage Supernova Ultimate
+  // Activate Launched-Singularity 3D Supernova Ultimate
   const activateNovaUltimate = useCallback(() => {
     const g = gameRef.current;
     if (g.phase !== 'playing' || g.novaCharge < 100 || !g.supernova || g.supernova.active) return;
 
     g.novaCharge = 0;
     const shipPos = g.starfighter?.group.position;
-    const originX = shipPos ? shipPos.x * 0.65 : 0;
-    const originY = shipPos ? shipPos.y + 1.1 : -0.8;
-    const originZ = shipPos ? shipPos.z - 9.0 : -3.8;
+    const launchX = shipPos ? shipPos.x : 0;
+    const launchY = shipPos ? shipPos.y + 0.55 : -1.4;
+    const launchZ = shipPos ? shipPos.z - 2.2 : 3.0;
+
+    // Detonate squarely in the middle of the 3D battlefield (z = -34) so the ENTIRE multi-layer
+    // Supernova fireball, 4 shockwave rings, and 24 light beams unfold right in front of the player!
+    const targetX = launchX * 0.22;
+    const targetY = 0.85;
+    const targetZ = -34;
 
     const sn = g.supernova;
     sn.active = true;
     sn.age = 0;
     sn.detonated = false;
+    sn.aftershockFired = false;
     sn.blastRadius = 0;
     sn.hitEnemyIds.clear();
-    sn.origin.set(originX, originY, originZ);
+    sn.launchPos.set(launchX, launchY, launchZ);
+    sn.origin.set(targetX, targetY, targetZ);
 
     sn.rig.reset();
-    sn.rig.group.position.copy(sn.origin);
+    sn.rig.group.position.copy(sn.launchPos);
     sn.rig.group.visible = true;
     sn.rig.chargeCore.visible = true;
+    sn.rig.chargeHalo.visible = true;
     sn.rig.chargeRingA.visible = true;
     sn.rig.chargeRingB.visible = true;
-    sn.rig.chargeCore.scale.setScalar(0.2);
-    sn.rig.chargeRingA.scale.setScalar(4.8);
-    sn.rig.chargeRingB.scale.setScalar(4.8);
+    sn.rig.chargeCore.scale.setScalar(0.65);
+    sn.rig.chargeHalo.scale.setScalar(0.8);
+    sn.rig.chargeRingA.scale.setScalar(1.4);
+    sn.rig.chargeRingB.scale.setScalar(1.4);
 
-    g.cameraShake = Math.max(g.cameraShake, 0.48);
+    g.cameraShake = Math.max(g.cameraShake, 0.55);
     hyperWarpAudio.playNovaEMP();
-    showBanner('SIÊU TÂN TINH NOVA — KHAI HỎA!', 'amber', 2.4);
+    showBanner('SIÊU TÂN TINH NOVA — KHAI HỎA!', 'amber', 2.6);
 
     syncHudSnapshot();
     inputRef.current?.focus();
@@ -1013,7 +1192,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     g.combo = 0;
     g.maxCombo = 0;
     g.overdriveTier = 0;
-    g.novaCharge = 25; // Start with 25% charge so players feel progression right away
+    g.novaCharge = 40; // Start with 40% charge so players unlock their first Supernova quickly!
     g.bossesDefeated = 0;
     g.wordsCleared = 0;
     g.correctKeystrokes = 0;
@@ -1026,6 +1205,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     g.slowMoTimer = 0;
     g.phase = 'playing';
 
+    setSettingsOpen(false);
     setIsNewRecord(false);
     setPhase('playing');
     showBanner('ĐỢT 1 — KHAI HỎA!', 'cyan', 2.0);
@@ -1189,16 +1369,8 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     }
 
     if (e.key === 'Escape') {
+      // Handled centrally in window keydown listener so ESC always toggles Pause cleanly
       e.preventDefault();
-      if (g.typedBuffer.length > 0 || g.lockedTargetId !== null) {
-        g.typedBuffer = '';
-        g.lockedTargetId = null;
-        g.lastProgressLen = 0;
-        setTypedInput('');
-        syncLabelSnapshots();
-      } else if (g.phase === 'playing') {
-        setPhase('paused');
-      }
       return;
     }
 
@@ -1219,10 +1391,24 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     }
   };
 
-  // Global keyboard shortcuts (keep typing focused & allow Tab/Enter/Escape)
+  // Global keyboard shortcuts (keep typing focused & allow Tab / Escape to pause & resume)
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       const g = gameRef.current;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (g.phase === 'playing') {
+          setSettingsOpen(false);
+          setPhase('paused');
+        } else if (g.phase === 'paused') {
+          setPhase('playing');
+          window.setTimeout(() => inputRef.current?.focus(), 20);
+        } else {
+          setSettingsOpen(false);
+        }
+        return;
+      }
+
       if (g.phase === 'playing') {
         if (e.key === 'Tab') {
           e.preventDefault();
@@ -1232,9 +1418,6 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         if (document.activeElement !== inputRef.current) {
           inputRef.current?.focus();
         }
-      } else if (g.phase === 'paused' && e.key === 'Escape') {
-        e.preventDefault();
-        setPhase('playing');
       }
     };
     window.addEventListener('keydown', onGlobalKeyDown);
@@ -1310,36 +1493,36 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.6;
+    scene.environmentIntensity = 0.42;
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(64, width / height, 0.1, 360);
     camera.position.set(0, 3.2, 12.2);
     camera.lookAt(0, 0.5, -24);
 
-    // 3. Balanced 3-Point + Warm/Cool Lighting Rig (zero background glare)
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0b1120, 0.7);
+    // 3. Calibrated Low-Glare 3-Point Lighting Rig
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0b1120, 0.52);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.0);
+    const keyLight = new THREE.DirectionalLight(0xfff4e0, 1.35);
     keyLight.position.set(12, 16, 18);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.72);
     rimLight.position.set(-12, -4, -18);
     scene.add(rimLight);
 
-    const engineLight = new THREE.PointLight(0x38bdf8, 3.0, 14);
+    const engineLight = new THREE.PointLight(0x38bdf8, 1.6, 12);
     engineLight.position.set(0, -0.5, 7.5);
     scene.add(engineLight);
 
-    const muzzleLight = new THREE.PointLight(0x38bdf8, 0, 14);
+    const muzzleLight = new THREE.PointLight(0x38bdf8, 0, 12);
     scene.add(muzzleLight);
 
-    const explosionLight = new THREE.PointLight(0xf59e0b, 0, 140);
+    const explosionLight = new THREE.PointLight(0xf59e0b, 0, 130);
     scene.add(explosionLight);
 
-    // 4. Calibrated Post-Processing Bloom (high threshold so ONLY bullets/explosions glow)
+    // 4. Calibrated Post-Processing Bloom (high threshold, low glare)
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     if (!isSoftwareGl) {
@@ -1347,8 +1530,8 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.floor(width / 2), Math.floor(height / 2)),
-        0.36,
         0.28,
+        0.24,
         0.96
       );
       composer.addPass(bloomPass);
@@ -1369,8 +1552,8 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     starfighter.group.position.set(0, -2.0, 5.2);
     scene.add(starfighter.group);
 
-    // Pooled InstancedMesh for 3D explosion debris shards (440 max to fuel huge Supernova bursts)
-    const DEBRIS_COUNT = 440;
+    // Pooled InstancedMesh for 3D explosion debris shards (560 max to fuel huge Supernova bursts)
+    const DEBRIS_COUNT = 560;
     const debrisGeo = new THREE.OctahedronGeometry(0.5, 0);
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -1451,7 +1634,9 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       active: false,
       age: 0,
       detonated: false,
-      origin: new THREE.Vector3(0, 0, -4),
+      aftershockFired: false,
+      launchPos: new THREE.Vector3(0, -1.4, 3),
+      origin: new THREE.Vector3(0, 0.85, -34),
       blastRadius: 0,
       hitEnemyIds: new Set<number>(),
       rig: supernovaRig,
@@ -1724,22 +1909,36 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       // ACTIVE GAMEPLAY SIMULATION
       // ===============================================================
       if (g.phase === 'playing' && dt > 0) {
-        // Enemy Spawning
+        // Enemy Spawning (5 graduated difficulty tiers)
         const hasBoss = g.enemies.some((e) => e.kind === 'boss');
         const maxActive =
-          g.difficulty === 'easy'
+          g.difficulty === 'very_easy'
             ? 3
+            : g.difficulty === 'easy'
+            ? Math.min(3 + Math.floor(g.wave / 3), 4)
             : g.difficulty === 'normal'
-            ? Math.min(4 + Math.floor(g.wave / 2), 6)
-            : Math.min(5 + Math.floor(g.wave / 2), 7);
+            ? Math.min(4 + Math.floor(g.wave / 3), 5)
+            : g.difficulty === 'hard'
+            ? Math.min(4 + Math.floor(g.wave / 2), 5)
+            : Math.min(5 + Math.floor(g.wave / 2), 6);
 
         if (!hasBoss) {
           g.spawnTimer -= dt;
           if (g.spawnTimer <= 0 && g.enemies.length < maxActive) {
             spawnEnemy();
             const baseInterval =
-              g.difficulty === 'easy' ? 2.55 : g.difficulty === 'normal' ? 1.95 : 1.45;
-            g.spawnTimer = Math.max(0.75, baseInterval - (g.wave - 1) * 0.11);
+              g.difficulty === 'very_easy'
+                ? 3.1
+                : g.difficulty === 'easy'
+                ? 2.55
+                : g.difficulty === 'normal'
+                ? 2.1
+                : g.difficulty === 'hard'
+                ? 1.85
+                : 1.55;
+            const waveStep =
+              g.difficulty === 'very_easy' ? 0.05 : g.difficulty === 'easy' ? 0.06 : 0.08;
+            g.spawnTimer = Math.max(0.95, baseInterval - (g.wave - 1) * waveStep);
           }
         }
 
@@ -1764,34 +1963,73 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           const wasDanger = e.kind !== 'boss' && prevDist < 22;
 
           if (e.kind === 'boss') {
-            // Fly in from open space to z = -36, then sweep widely across the arena
-            if (e.z < -36) {
-              e.z = Math.min(-36, e.z + e.speed * dt);
+            // Fly in to combat zone, sweep across space, gradually advance toward the starfighter, and launch flank missile salvos!
+            const targetZ = e.bossTargetZ ?? -36;
+            if (e.z < targetZ) {
+              const approachSpeed = e.z < -38 ? e.speed : 3.2;
+              e.z = Math.min(targetZ, e.z + approachSpeed * dt);
             } else {
-              e.x = Math.sin(elapsed * 0.65) * 8.5;
-              e.y = 2.2 + Math.cos(elapsed * 0.95) * 2.8;
-              if (e.bossAttackTimer !== undefined && e.bossMaxAttackTime) {
+              // Gentle relentless forward pressure so Boss can eventually collide if left unchecked
+              e.z += 0.65 * dt;
+              e.bossTargetZ = Math.max(targetZ, e.z);
+            }
+
+            if (e.z >= -38) {
+              e.x = Math.sin(elapsed * 0.65) * 8.2;
+              e.y = 2.2 + Math.cos(elapsed * 0.95) * 2.6;
+
+              // Difficulty-scaled sequential flank missile salvo (fires 1 missile at a time, alternating left/right!)
+              const salvoCount =
+                g.difficulty === 'very_easy'
+                  ? 1
+                  : g.difficulty === 'easy' || g.difficulty === 'normal'
+                  ? 2
+                  : g.difficulty === 'hard'
+                  ? 3
+                  : 4;
+              const shotInterval =
+                g.difficulty === 'very_easy'
+                  ? 1.2
+                  : g.difficulty === 'easy'
+                  ? 1.1
+                  : g.difficulty === 'normal'
+                  ? 0.9
+                  : g.difficulty === 'hard'
+                  ? 0.72
+                  : 0.55;
+
+              if ((e.bossSalvoRemaining ?? 0) > 0) {
+                // Currently firing a queued salvo one-by-one from alternating flanks
+                e.bossSalvoShotTimer = (e.bossSalvoShotTimer ?? 0) - dt;
+                if (e.rig.chargeRing) {
+                  e.rig.chargeRing.scale.setScalar(1.45 + Math.sin(elapsed * 22) * 0.16);
+                  e.rig.chargeRing.rotation.z += dt * 12;
+                }
+                if (e.bossSalvoShotTimer <= 0) {
+                  const side: -1 | 1 = e.bossNextSide ?? -1;
+                  e.bossNextSide = side === -1 ? 1 : -1;
+                  e.bossSalvoRemaining = (e.bossSalvoRemaining ?? 1) - 1;
+                  e.bossSalvoShotTimer = shotInterval;
+                  launchSingleBossMissile(e, side);
+                }
+              } else if (e.bossAttackTimer !== undefined && e.bossMaxAttackTime) {
                 e.bossAttackTimer -= dt;
                 if (e.rig.chargeRing) {
-                  const ratio = 1 - e.bossAttackTimer / e.bossMaxAttackTime;
-                  e.rig.chargeRing.scale.setScalar(0.6 + ratio * 1.15);
-                  e.rig.chargeRing.rotation.z += dt * (2 + ratio * 8);
+                  const ratio = THREE.MathUtils.clamp(1 - e.bossAttackTimer / e.bossMaxAttackTime, 0, 1);
+                  e.rig.chargeRing.scale.setScalar(0.65 + ratio * 1.05);
+                  e.rig.chargeRing.rotation.z += dt * (2.5 + ratio * 8.5);
                 }
                 if (e.bossAttackTimer <= 0) {
-                  // Boss fires a plasma blast hitting player's shield!
+                  // Start sequential flank salvo: fire missile #1 immediately, queue remaining one-by-one
                   e.bossAttackTimer = e.bossMaxAttackTime;
-                  g.shield -= 1;
-                  g.combo = 0;
-                  g.overdriveTier = 0;
-                  g.shieldFlash = 1.0;
-                  g.cameraShake = 1.1;
-                  hyperWarpAudio.playShieldHit();
-                  showBanner('BOSS KHAI HỎA! KHIÊN GIẢM -1', 'red', 1.6);
+                  e.bossTargetZ = Math.min(4.0, (e.bossTargetZ ?? -36) + 4.8);
+                  const side: -1 | 1 = e.bossNextSide ?? -1;
+                  e.bossNextSide = side === -1 ? 1 : -1;
+                  launchSingleBossMissile(e, side);
+                  e.bossSalvoRemaining = Math.max(0, salvoCount - 1);
+                  e.bossSalvoShotTimer = shotInterval;
+                  showBanner('BOSS PHÓNG TÊN LỬA!', 'red', 1.5);
                   needHudSync = true;
-                  if (g.shield <= 0) {
-                    triggerGameOver();
-                    break;
-                  }
                 }
               }
             }
@@ -1832,7 +2070,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           } else {
             const locked = g.lockedTargetId === e.id;
             e.rig.hitFlashMaterials.forEach((m, idx) => {
-              m.emissiveIntensity = locked ? (idx === 0 ? 0.95 : 2.6) : idx === 0 ? 0.35 : 1.7;
+              m.emissiveIntensity = locked ? (idx === 0 ? 1.25 : 2.5) : idx === 0 ? 0.78 : 1.95;
             });
           }
 
@@ -1844,6 +2082,28 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           const isNowDanger = e.kind !== 'boss' && curDist < 22;
           if (isNowDanger !== wasDanger) {
             needLabelSync = true;
+          }
+
+          // Direct Boss ramming collision with player starfighter
+          if (e.kind === 'boss' && (curDist < 6.4 || e.z >= -0.5)) {
+            spawnDebrisBurst(e.x, e.y, 2.5, 42, 0xef4444, 1.45);
+            spawnShockwave(e.x, e.y, 2.5, 0xef4444, 7.5, 0.55);
+            // Recoil Boss back to combat range after ramming impact
+            e.z = -30;
+            e.bossTargetZ = -30;
+            e.rig.group.position.set(e.x, e.y, e.z);
+            g.shield -= 1;
+            g.combo = 0;
+            g.overdriveTier = 0;
+            g.shieldFlash = 1.0;
+            g.cameraShake = 1.45;
+            hyperWarpAudio.playShieldHit();
+            showBanner('BOSS VA CHẠM PHI THUYỀN! KHIÊN -1', 'red', 1.8);
+            needHudSync = true;
+            if (g.shield <= 0) {
+              triggerGameOver();
+              break;
+            }
           }
 
           // Impact with player starfighter (true 3D distance or passed behind plane)
@@ -1871,6 +2131,80 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           needHudSync = true;
           if (g.shield <= 0) {
             triggerGameOver();
+          }
+        }
+
+        // Update uninterceptable Boss homing missiles (2-stage flank launch -> curved homing strike)
+        if (g.bossMissiles.length > 0 && g.phase === 'playing') {
+          for (let i = g.bossMissiles.length - 1; i >= 0; i--) {
+            const m = g.bossMissiles[i];
+            m.age += dt;
+            if (m.age < 0.9) {
+              // Stage 1: flare outward left or right from Boss flank bay
+              const drag = Math.exp(-0.95 * dt);
+              m.vx *= drag;
+              m.vy *= Math.exp(-0.8 * dt);
+              m.vz += 6.5 * dt;
+            } else {
+              // Stage 2: curve smoothly straight into the player starfighter
+              const tx = starfighter.group.position.x - m.x;
+              const ty = starfighter.group.position.y + 0.15 - m.y;
+              const tz = starfighter.group.position.z - m.z;
+              const d = Math.hypot(tx, ty, tz) || 1;
+              const desiredVx = (tx / d) * m.speed;
+              const desiredVy = (ty / d) * m.speed;
+              const desiredVz = (tz / d) * m.speed;
+              const turn = Math.min(1, dt * 3.5);
+              m.vx += (desiredVx - m.vx) * turn;
+              m.vy += (desiredVy - m.vy) * turn;
+              m.vz += (desiredVz - m.vz) * turn;
+            }
+
+            m.x += m.vx * dt;
+            m.y += m.vy * dt;
+            m.z += m.vz * dt;
+            m.rig.group.position.set(m.x, m.y, m.z);
+
+            _projVec.set(m.x + m.vx, m.y + m.vy, m.z + m.vz);
+            m.rig.group.lookAt(_projVec);
+            if (m.rig.spinParts[0]) {
+              const flameScale = 0.8 + Math.sin(elapsed * 45 + m.id) * 0.34;
+              m.rig.spinParts[0].scale.set(1, 1, flameScale);
+            }
+
+            // Fiery exhaust spark trail
+            m.trailTimer += dt;
+            if (m.trailTimer >= 0.08) {
+              m.trailTimer = 0;
+              spawnDebrisBurst(m.x, m.y, m.z, 1, 0xfb923c, 0.36);
+            }
+
+            const distToShip = Math.hypot(
+              m.x - starfighter.group.position.x,
+              m.y - starfighter.group.position.y,
+              m.z - starfighter.group.position.z
+            );
+
+            if (distToShip < 3.4 || m.z > 5.2) {
+              // Direct uninterceptable missile hit on starfighter shield!
+              spawnDebrisBurst(m.x, m.y, 4.2, 26, 0xfb923c, 1.05);
+              spawnShockwave(m.x, m.y, 4.2, 0xef4444, 4.2, 0.44);
+              scene.remove(m.rig.group);
+              disposeObject3D(m.rig.group);
+              g.bossMissiles.splice(i, 1);
+
+              g.shield -= 1;
+              g.combo = 0;
+              g.overdriveTier = 0;
+              g.shieldFlash = 1.0;
+              g.cameraShake = 1.1;
+              hyperWarpAudio.playShieldHit();
+              needHudSync = true;
+              if (g.shield <= 0) {
+                triggerGameOver();
+                break;
+              }
+            }
           }
         }
 
@@ -1916,7 +2250,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
                 targetEnemy.z,
                 isBoss ? 110 : targetEnemy.kind === 'cruiser' ? 42 : 30,
                 explosionColor,
-                isBoss ? 1.85 : 1.18
+                isBoss ? 1.85 : 1.15
               );
               spawnShockwave(
                 targetEnemy.x,
@@ -1984,79 +2318,116 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       }
 
       // ===============================================================
-      // 3-STAGE SUPERNOVA ULTIMATE DETONATION & PROGRESSIVE BLAST WAVE
+      // CINEMATIC LAUNCHED-SINGULARITY SUPERNOVA DETONATION (LOW-GLARE)
       // ===============================================================
+      let targetBloomStrength = 0.28;
+
       if (g.supernova && g.supernova.active && g.phase !== 'paused') {
         const sn = g.supernova;
         const rig = sn.rig;
-        const CHARGE_DUR = 0.28;
-        const BLAST_DUR = 1.65;
+        const FLIGHT_DUR = 0.22;
+        const CHARGE_DUR = 0.42; // 0 -> 0.22s flight, 0.22 -> 0.42s implosion
+        const AFTERSHOCK_DELAY = 0.24;
+        const BLAST_DUR = 2.05;
         sn.age += rawDt;
 
-        if (sn.age < CHARGE_DUR) {
-          // PHASE 1: Singularity implosion charge-up (tightening rings + inward energy sparks)
-          const t = sn.age / CHARGE_DUR;
-          const easeIn = t * t;
-          const coreScale = 0.28 + easeIn * 1.65 + Math.sin(sn.age * 70) * 0.14;
-          rig.chargeCore.scale.setScalar(coreScale);
-          rig.chargeCore.rotation.y += rawDt * 14;
-          rig.chargeCore.rotation.x += rawDt * 10;
+        if (sn.age < FLIGHT_DUR) {
+          // PHASE 1A: Singularity Core rockets forward from Starfighter to center of arena
+          const f = sn.age / FLIGHT_DUR;
+          const easeOut = 1 - Math.pow(1 - f, 2.2);
+          rig.group.position.lerpVectors(sn.launchPos, sn.origin, easeOut);
 
-          const ringScale = THREE.MathUtils.lerp(5.2, 0.55, easeIn);
+          rig.chargeCore.scale.setScalar(0.7 + f * 1.0);
+          rig.chargeHalo.scale.setScalar(0.95 + f * 1.3);
+          rig.chargeRingA.scale.setScalar(1.4 + f * 10.5);
+          rig.chargeRingB.scale.setScalar(1.4 + f * 11.2);
+          rig.chargeCore.rotation.y += rawDt * 18;
+          rig.chargeRingA.rotation.z += rawDt * 14;
+          rig.chargeRingB.rotation.y -= rawDt * 14;
+
+          spawnDebrisBurst(
+            rig.group.position.x,
+            rig.group.position.y,
+            rig.group.position.z + 1.2,
+            6,
+            f < 0.5 ? 0x06b6d4 : 0xf59e0b,
+            0.75
+          );
+
+          explosionLight.position.copy(rig.group.position);
+          explosionLight.color.setHex(0x38bdf8);
+          explosionLight.intensity = 9 + f * 10;
+          targetBloomStrength = 0.38;
+        } else if (sn.age < CHARGE_DUR) {
+          // PHASE 1B: Space-Time Singularity Implosion at z = -34
+          rig.group.position.copy(sn.origin);
+          const t = (sn.age - FLIGHT_DUR) / (CHARGE_DUR - FLIGHT_DUR);
+          const easeIn = t * t;
+
+          const coreScale = THREE.MathUtils.lerp(2.0, 0.45, easeIn) + Math.sin(sn.age * 85) * 0.14;
+          rig.chargeCore.scale.setScalar(coreScale);
+          rig.chargeHalo.scale.setScalar(THREE.MathUtils.lerp(2.8, 0.65, easeIn));
+          rig.chargeCore.rotation.y += rawDt * 24;
+          rig.chargeCore.rotation.x += rawDt * 18;
+
+          const ringScale = THREE.MathUtils.lerp(13.5, 0.9, easeIn);
           rig.chargeRingA.scale.setScalar(ringScale);
           rig.chargeRingB.scale.setScalar(ringScale * 1.08);
-          rig.chargeRingA.rotation.z += rawDt * (8 + t * 18);
-          rig.chargeRingA.rotation.x += rawDt * 6;
-          rig.chargeRingB.rotation.y -= rawDt * (9 + t * 20);
-          rig.chargeRingB.rotation.z += rawDt * 5;
+          rig.chargeRingA.rotation.z += rawDt * (14 + t * 26);
+          rig.chargeRingA.rotation.x += rawDt * 9;
+          rig.chargeRingB.rotation.y -= rawDt * (16 + t * 28);
+          rig.chargeRingB.rotation.z += rawDt * 8;
 
-          // Pull inward implosion sparks from a surrounding shell into the singularity
           let pulled = 0;
-          for (let i = 0; i < DEBRIS_COUNT && pulled < 8; i++) {
+          for (let i = 0; i < DEBRIS_COUNT && pulled < 14; i++) {
             const p = debrisPool[i];
             if (!p.active) {
               p.active = true;
               const theta = Math.random() * Math.PI * 2;
               const phi = Math.acos(2 * Math.random() - 1);
-              const r = 6.5 + Math.random() * 5.0;
+              const r = 13 + Math.random() * 11;
               const dx = Math.sin(phi) * Math.cos(theta);
               const dy = Math.sin(phi) * Math.sin(theta);
               const dz = Math.cos(phi);
               p.x = sn.origin.x + dx * r;
               p.y = sn.origin.y + dy * r;
               p.z = sn.origin.z + dz * r;
-              const pullSpeed = r / Math.max(0.12, CHARGE_DUR - sn.age + 0.04);
+              const pullSpeed = r / Math.max(0.08, CHARGE_DUR - sn.age + 0.03);
               p.vx = -dx * pullSpeed;
               p.vy = -dy * pullSpeed;
               p.vz = -dz * pullSpeed;
               p.rx = Math.random() * Math.PI;
               p.ry = Math.random() * Math.PI;
-              p.vrx = 12;
-              p.vry = 12;
-              p.scale = 0.18 + Math.random() * 0.18;
+              p.vrx = 14;
+              p.vry = 14;
+              p.scale = 0.22 + Math.random() * 0.24;
               p.age = 0;
-              p.maxAge = 0.24;
-              p.color.setHex(pulled % 2 === 0 ? 0x22d3ee : 0xfbbf24);
+              p.maxAge = 0.22;
+              p.color.setHex(pulled % 2 === 0 ? 0x06b6d4 : 0xf59e0b);
               pulled++;
             }
           }
 
-          g.novaFovKick = -5.5 * easeIn;
-          g.cameraShake = Math.max(g.cameraShake, 0.25 + t * 0.55);
+          g.novaFovKick = -6.5 * easeIn;
+          g.cameraShake = Math.max(g.cameraShake, 0.32 + t * 0.68);
 
           explosionLight.position.copy(sn.origin);
-          explosionLight.color.setHex(0x38bdf8);
-          explosionLight.intensity = 6 + easeIn * 22;
+          explosionLight.color.setHex(0x7dd3fc);
+          explosionLight.intensity = 14 + easeIn * 14;
+          targetBloomStrength = 0.44;
         } else {
-          // PHASE 2 TRIGGER: Exact Detonation Frame!
+          // PHASE 2 TRIGGER: SUPERNOVA DETONATION AT z = -34 (Rich color, controlled glare)
+          rig.group.position.copy(sn.origin);
           if (!sn.detonated) {
             sn.detonated = true;
 
             rig.chargeCore.visible = false;
+            rig.chargeHalo.visible = false;
             rig.chargeRingA.visible = false;
             rig.chargeRingB.visible = false;
 
             rig.coreFlash.visible = true;
+            rig.innerFireball.visible = true;
             rig.plasmaShell.visible = true;
             rig.ionDome.visible = true;
             rig.outerHalo.visible = true;
@@ -2065,117 +2436,155 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
             rig.ringTertiary.visible = true;
             rig.rayGroup.visible = true;
 
-            // Orient 3 orthogonal shockwave rings dramatically toward the viewport
-            rig.ringPrimary.rotation.set(Math.PI * 0.42, 0.18, 0);
-            rig.ringSecondary.rotation.set(-Math.PI * 0.28, Math.PI * 0.32, 0.4);
-            rig.ringTertiary.rotation.set(0.22, -Math.PI * 0.45, Math.PI * 0.5);
+            rig.ringPrimary.rotation.set(Math.PI * 0.36, 0.14, 0);
+            rig.ringSecondary.rotation.set(-Math.PI * 0.22, Math.PI * 0.28, 0.35);
+            rig.ringTertiary.rotation.set(0.18, -Math.PI * 0.42, Math.PI * 0.48);
 
-            // Colossal light flash + hit-stop slow-motion + dramatic FOV kick + heavy shake
-            explosionLight.position.copy(sn.origin);
-            explosionLight.color.setHex(0xfff1c9);
-            explosionLight.intensity = 70;
+            explosionLight.position.set(sn.origin.x, sn.origin.y + 2, sn.origin.z + 10);
+            explosionLight.color.setHex(0xfbbf24);
+            explosionLight.intensity = 34;
 
-            g.timeScale = 0.20;
-            g.slowMoTimer = 0.30;
-            g.cameraShake = 2.65;
-            g.novaFovKick = 18.5;
-            g.novaFlash = 1.0;
+            g.timeScale = 0.18;
+            g.slowMoTimer = 0.34;
+            g.cameraShake = 2.85;
+            g.novaFovKick = 17.5;
+            g.novaFlash = 0.55;
 
-            // Massive 160-shard multi-color 360° supernova debris eruption
-            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 55, 0xfbbf24, 2.7);
-            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 45, 0x22d3ee, 3.1);
-            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 35, 0xf97316, 2.3);
-            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 25, 0xffffff, 3.5);
+            // Massive 190-shard 360° multi-color supernova debris eruption
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 65, 0xf59e0b, 3.5);
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 55, 0x06b6d4, 4.0);
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 40, 0xea580c, 3.0);
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 30, 0xfde68a, 4.3);
 
-            // Nested inner blast rings right at the epicenter
-            spawnShockwave(sn.origin.x, sn.origin.y, sn.origin.z, 0xfbbf24, 18, 0.72);
-            spawnShockwave(sn.origin.x, sn.origin.y, sn.origin.z, 0x22d3ee, 26, 0.95);
+            spawnShockwave(sn.origin.x, sn.origin.y, sn.origin.z, 0xf59e0b, 22, 0.82);
+            spawnShockwave(sn.origin.x, sn.origin.y, sn.origin.z, 0x06b6d4, 32, 1.1);
           }
 
-          // PHASE 2 & 3: Expanding Multi-Layer Supernova Fireball & 360° Shockwaves
           const blastTime = sn.age - CHARGE_DUR;
           const p = Math.min(1, blastTime / BLAST_DUR);
           const easeOutCubic = 1 - Math.pow(1 - p, 3);
           const easeOutExpo = 1 - Math.pow(1 - p, 4);
 
-          sn.blastRadius = easeOutCubic * 155;
+          if (blastTime >= AFTERSHOCK_DELAY && !sn.aftershockFired) {
+            sn.aftershockFired = true;
+            rig.ringAftershock.visible = true;
+            rig.ringAftershock.rotation.set(0.12, -0.1, 0);
+            g.cameraShake = Math.max(g.cameraShake, 1.65);
+            g.novaFlash = Math.max(g.novaFlash, 0.25);
+            explosionLight.intensity = Math.max(explosionLight.intensity, 22);
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 45, 0xe11d48, 3.3);
+            spawnDebrisBurst(sn.origin.x, sn.origin.y, sn.origin.z, 30, 0xf59e0b, 3.6);
+          }
 
-          // 1. White-hot nuclear core flash
-          const coreT = Math.min(1, p / 0.46);
-          rig.coreFlash.scale.setScalar(0.8 + (1 - Math.pow(1 - coreT, 3)) * 22);
+          // Gentle HDR bloom lift during peak explosion (never blinding)
+          targetBloomStrength = 0.28 + Math.pow(1 - p, 2.0) * 0.28;
+
+          sn.blastRadius = easeOutCubic * 145;
+
+          // 1. Warm cream core flash (low glare)
+          const coreT = Math.min(1, p / 0.48);
+          rig.coreFlash.scale.setScalar(1.2 + (1 - Math.pow(1 - coreT, 3)) * 14.5);
           (rig.coreFlash.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - coreT, 1.8)
+            Math.pow(1 - coreT, 1.7) * 0.66
           );
 
-          // 2. Blazing volumetric plasma fireball (shifts from bright gold -> fiery orange -> deep crimson)
-          const plasmaT = Math.min(1, p / 0.76);
+          // 2. Golden faceted inner nuclear fireball
+          const innerT = Math.min(1, p / 0.72);
+          rig.innerFireball.scale.setScalar(1.4 + (1 - Math.pow(1 - innerT, 2.8)) * 21);
+          rig.innerFireball.rotation.y -= rawDt * 3.1;
+          rig.innerFireball.rotation.z += rawDt * 2.2;
+          (rig.innerFireball.material as THREE.MeshBasicMaterial).opacity = Math.max(
+            0,
+            Math.pow(1 - innerT, 1.5) * 0.66
+          );
+
+          // 3. Turbulent orange -> deep crimson outer plasma shell
+          const plasmaT = Math.min(1, p / 0.85);
           const plasmaMat = rig.plasmaShell.material as THREE.MeshBasicMaterial;
-          rig.plasmaShell.scale.setScalar(1.0 + (1 - Math.pow(1 - plasmaT, 2.6)) * 34);
-          rig.plasmaShell.rotation.y += rawDt * 2.4;
-          rig.plasmaShell.rotation.x += rawDt * 1.6;
-          plasmaMat.opacity = Math.max(0, Math.pow(1 - plasmaT, 1.45) * 0.88);
-          if (plasmaT < 0.4) {
-            plasmaMat.color.setHex(0xffc94d);
+          rig.plasmaShell.scale.setScalar(1.6 + (1 - Math.pow(1 - plasmaT, 2.4)) * 30);
+          rig.plasmaShell.rotation.y += rawDt * 2.2;
+          rig.plasmaShell.rotation.x += rawDt * 1.5;
+          plasmaMat.opacity = Math.max(0, Math.pow(1 - plasmaT, 1.4) * 0.6);
+          if (plasmaT < 0.38) {
+            plasmaMat.color.setHex(0xd97706);
           } else if (plasmaT < 0.72) {
-            plasmaMat.color.setHex(0xf97316);
+            plasmaMat.color.setHex(0xea580c);
           } else {
-            plasmaMat.color.setHex(0xdc2626);
+            plasmaMat.color.setHex(0xb91c1c);
           }
 
-          // 3. Electric cyan faceted EMP wavefront dome
-          rig.ionDome.scale.setScalar(1.2 + easeOutCubic * 66);
-          rig.ionDome.rotation.y -= rawDt * 2.8;
-          rig.ionDome.rotation.z += rawDt * 1.4;
+          // 4. Electric cyan faceted EMP wavefront dome
+          rig.ionDome.scale.setScalar(2.0 + easeOutCubic * 74);
+          rig.ionDome.rotation.y -= rawDt * 2.4;
+          rig.ionDome.rotation.z += rawDt * 1.3;
           (rig.ionDome.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - p, 1.25) * 0.62
+            Math.pow(1 - p, 1.25) * 0.48
           );
 
-          // 4. Outer magenta-violet cosmic nebula halo
-          rig.outerHalo.scale.setScalar(1.5 + easeOutCubic * 78);
+          // 5. Outer cosmic magenta-violet nebula halo
+          rig.outerHalo.scale.setScalar(2.2 + easeOutCubic * 84);
           (rig.outerHalo.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - p, 1.55) * 0.42
+            Math.pow(1 - p, 1.55) * 0.28
           );
 
-          // 5. Three colossal orthogonal shockwave rings
-          rig.ringPrimary.scale.setScalar(1.2 + easeOutExpo * 76);
-          rig.ringPrimary.rotation.z += rawDt * 1.8;
+          // 6. Four colossal multi-axis shockwave rings
+          rig.ringPrimary.scale.setScalar(1.8 + easeOutExpo * 64);
+          rig.ringPrimary.rotation.z += rawDt * 1.9;
           (rig.ringPrimary.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - p, 1.15) * 0.98
+            Math.pow(1 - p, 1.15) * 0.76
           );
 
-          rig.ringSecondary.scale.setScalar(1.5 + easeOutCubic * 88);
-          rig.ringSecondary.rotation.z -= rawDt * 2.2;
+          rig.ringSecondary.scale.setScalar(2.0 + easeOutCubic * 84);
+          rig.ringSecondary.rotation.z -= rawDt * 2.4;
           (rig.ringSecondary.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - p, 1.2) * 0.92
+            Math.pow(1 - p, 1.2) * 0.7
           );
 
-          rig.ringTertiary.scale.setScalar(1.0 + easeOutExpo * 68);
-          rig.ringTertiary.rotation.x += rawDt * 1.9;
+          rig.ringTertiary.scale.setScalar(1.5 + easeOutExpo * 56);
+          rig.ringTertiary.rotation.x += rawDt * 2.1;
           (rig.ringTertiary.material as THREE.MeshBasicMaterial).opacity = Math.max(
             0,
-            Math.pow(1 - p, 1.3) * 0.82
+            Math.pow(1 - p, 1.25) * 0.65
           );
 
-          // 6. 14 radial blazing star-burst light rays
-          const rayT = Math.min(1, p / 0.62);
-          const rayLen = 1.5 + (1 - Math.pow(1 - rayT, 3)) * 52;
-          rig.rayGroup.scale.setScalar(rayLen);
-          rig.rayGroup.rotation.y += rawDt * 0.75;
-          rig.rayGroup.rotation.z += rawDt * 0.45;
-          rig.rayMat.opacity = Math.max(0, Math.pow(1 - rayT, 1.45) * 0.92);
-
-          // Sustained shockwave camera rumble during peak expansion
-          if (p < 0.45) {
-            g.cameraShake = Math.max(g.cameraShake, (1 - p / 0.45) * 1.15);
+          if (sn.aftershockFired) {
+            const afterT = Math.min(1, (blastTime - AFTERSHOCK_DELAY) / (BLAST_DUR - AFTERSHOCK_DELAY));
+            const afterEase = 1 - Math.pow(1 - afterT, 3);
+            rig.ringAftershock.scale.setScalar(1.5 + afterEase * 68);
+            rig.ringAftershock.rotation.z += rawDt * 1.6;
+            (rig.ringAftershock.material as THREE.MeshBasicMaterial).opacity = Math.max(
+              0,
+              Math.pow(1 - afterT, 1.3) * 0.68
+            );
           }
 
-          // Progressive 3D Blast-Wave Enemy Annihilation!
-          // Each enemy detonates right when the fiery shockwave reaches its 3D coordinates
+          // 7. 24 radial supernova starburst light beams
+          const rayT = Math.min(1, p / 0.72);
+          const rayLen = 2.0 + (1 - Math.pow(1 - rayT, 3)) * 44;
+          rig.rayGroup.scale.setScalar(rayLen);
+          rig.rayGroup.rotation.y += rawDt * 0.85;
+          rig.rayGroup.rotation.z += rawDt * 0.55;
+          rig.rayMat.opacity = Math.max(0, Math.pow(1 - rayT, 1.45) * 0.62);
+
+          // Screen-space expanding radial shockwave ring HUD pulse (soft, low glare)
+          if (novaRingHudRef.current) {
+            const ringHudT = Math.min(1, p / 0.65);
+            const ringHudScale = 0.08 + (1 - Math.pow(1 - ringHudT, 2.5)) * 2.35;
+            const ringHudOpacity = Math.max(0, Math.pow(1 - ringHudT, 1.7) * 0.52);
+            novaRingHudRef.current.style.opacity = ringHudOpacity.toFixed(3);
+            novaRingHudRef.current.style.transform = `translate(-50%, -50%) scale(${ringHudScale.toFixed(3)})`;
+          }
+
+          if (p < 0.55) {
+            g.cameraShake = Math.max(g.cameraShake, (1 - p / 0.55) * 1.25);
+          }
+
+          // Progressive 3D Blast-Wave Enemy Annihilation
           if (g.phase === 'playing') {
             const enemySnapshot = g.enemies.slice();
             for (let i = 0; i < enemySnapshot.length; i++) {
@@ -2186,17 +2595,16 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
                 e.y - sn.origin.y,
                 e.z - sn.origin.z
               );
-              if (distToBlast <= sn.blastRadius + 5.0) {
+              if (distToBlast <= sn.blastRadius + 6.0) {
                 sn.hitEnemyIds.add(e.id);
                 if (e.kind === 'boss') {
-                  // Supernova deals devastating damage to Boss: strips up to 2 armor plates!
                   const wordsRemaining = e.words.length - e.wordIndex;
                   completeEnemyWordRef.current(e, true);
                   if (wordsRemaining > 2 && !e.dying) {
                     completeEnemyWordRef.current(e, true);
                   }
-                  spawnShockwave(e.x, e.y, e.z, 0xfbbf24, 11, 0.7);
-                  spawnDebrisBurst(e.x, e.y, e.z, 45, 0xf97316, 1.8);
+                  spawnShockwave(e.x, e.y, e.z, 0xf59e0b, 13, 0.78);
+                  spawnDebrisBurst(e.x, e.y, e.z, 55, 0xea580c, 2.1);
                 } else {
                   completeEnemyWordRef.current(e, true);
                 }
@@ -2207,15 +2615,29 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           if (p >= 1) {
             sn.active = false;
             sn.detonated = false;
+            sn.aftershockFired = false;
             sn.hitEnemyIds.clear();
             rig.reset();
+            if (novaRingHudRef.current) {
+              novaRingHudRef.current.style.opacity = '0';
+            }
           }
         }
       }
 
+      // Smoothly restore bloom strength back to crisp 0.28 outside Supernova peak
+      if (bloomPass && Math.abs(bloomPass.strength - targetBloomStrength) > 0.005) {
+        bloomPass.strength = THREE.MathUtils.damp(
+          bloomPass.strength,
+          targetBloomStrength,
+          6.5,
+          rawDt
+        );
+      }
+
       // Smooth radial screen flash decay (pure CSS opacity on dedicated ref, zero React re-renders)
       if (g.novaFlash > 0.002) {
-        g.novaFlash = THREE.MathUtils.damp(g.novaFlash, 0, 5.2, rawDt);
+        g.novaFlash = THREE.MathUtils.damp(g.novaFlash, 0, 4.8, rawDt);
         if (g.novaFlash < 0.004) g.novaFlash = 0;
         if (novaFlashRef.current) {
           novaFlashRef.current.style.opacity = g.novaFlash.toFixed(3);
@@ -2290,16 +2712,23 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         }
 
         const isLocked = g.lockedTargetId === e.id;
-        const screenX = (_projVec.x * 0.5 + 0.5) * viewW;
-        const screenY = (-_projVec.y * 0.5 + 0.5) * viewH;
-        const clampedX = Math.max(96, Math.min(viewW - 96, screenX));
-        const clampedY = Math.max(72, Math.min(viewH - 104, screenY));
-
         const dist = Math.hypot(
           e.x - starfighter.group.position.x,
           e.y - starfighter.group.position.y,
           e.z - starfighter.group.position.z
         );
+
+        // Subtle upward lift above distant enemies so labels sit snugly above targets without covering them
+        const farLiftPx =
+          e.kind === 'boss'
+            ? THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 30, 110, 6, 18), 6, 18)
+            : THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 18, 95, 4, 16), 4, 16);
+
+        const screenX = (_projVec.x * 0.5 + 0.5) * viewW;
+        const screenY = (-_projVec.y * 0.5 + 0.5) * viewH - farLiftPx;
+        const clampedX = Math.max(96, Math.min(viewW - 96, screenX));
+        const clampedY = Math.max(108, Math.min(viewH - 96, screenY));
+
         const baseScale =
           e.kind === 'boss'
             ? 1.12
@@ -2309,7 +2738,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         const baseOpacity =
           e.kind === 'boss' || isLocked
             ? 1
-            : THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 115, 72, 0.5, 1), 0.5, 1);
+            : THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(dist, 115, 72, 0.55, 1), 0.55, 1);
         const finalOpacity = hasLocked && !isLocked ? baseOpacity * 0.62 : baseOpacity;
 
         projectedList.push({
@@ -2331,9 +2760,9 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           const b = projectedList[j];
           const dx = Math.abs(a.x - b.x);
           const dy = b.y - a.y;
-          if (dx < 145 && Math.abs(dy) < 46) {
-            const push = dy >= 0 ? 48 - dy : -48 - dy;
-            b.y = Math.max(72, Math.min(viewH - 104, b.y + push));
+          if (dx < 145 && Math.abs(dy) < 48) {
+            const push = dy >= 0 ? 50 - dy : -50 - dy;
+            b.y = Math.max(108, Math.min(viewH - 96, b.y + push));
           }
         }
       }
@@ -2343,7 +2772,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         item.el.style.zIndex = String(item.zIndex);
         item.el.style.transform = `translate3d(${item.x.toFixed(1)}px, ${item.y.toFixed(
           1
-        )}px, 0) translate(-50%, -50%) scale(${item.scale.toFixed(3)})`;
+        )}px, 0) translate(-50%, -100%) scale(${item.scale.toFixed(3)})`;
         item.el.style.opacity = item.opacity.toFixed(2);
       }
 
@@ -2399,7 +2828,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       g.scene = null;
       g.starfighter = null;
     };
-  }, [clearAllCombatEntities, removeEnemy, showBanner, spawnDebrisBurst, spawnEnemy, spawnShockwave, syncHudSnapshot, syncLabelSnapshots, triggerGameOver]);
+  }, [clearAllCombatEntities, launchSingleBossMissile, removeEnemy, showBanner, spawnDebrisBurst, spawnEnemy, spawnShockwave, syncHudSnapshot, syncLabelSnapshots, triggerGameOver]);
 
   const currentBestScore = highScores[wordMode] || 0;
   const multiplier = OVERDRIVE_MULTIPLIERS[hud.overdriveTier] || 1;
@@ -2415,15 +2844,27 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       {/* Dedicated Isolated WebGL Canvas Container */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Supernova Detonation Radial Screen Flash (Pure CSS opacity, zero backdrop-filter) */}
+      {/* Supernova Detonation Soft Radial Screen Flash (Pure CSS opacity, low glare) */}
       <div
         ref={novaFlashRef}
         style={{
           opacity: 0,
           background:
-            'radial-gradient(circle at 50% 48%, rgba(255,255,255,0.92) 0%, rgba(253,224,71,0.58) 26%, rgba(34,211,238,0.32) 56%, rgba(15,23,42,0) 88%)',
+            'radial-gradient(circle at 50% 46%, rgba(254,243,199,0.52) 0%, rgba(245,158,11,0.34) 30%, rgba(6,182,212,0.2) 58%, rgba(15,23,42,0) 88%)',
         }}
         className="pointer-events-none absolute inset-0 z-30"
+      />
+
+      {/* Screen-Space Expanding Supernova Shockwave Ring (Pure CSS transform/opacity) */}
+      <div
+        ref={novaRingHudRef}
+        style={{
+          opacity: 0,
+          transform: 'translate(-50%, -50%) scale(0.05)',
+          boxShadow:
+            '0 0 36px rgba(245, 158, 11, 0.55), inset 0 0 24px rgba(6, 182, 212, 0.5)',
+        }}
+        className="pointer-events-none absolute left-1/2 top-[46%] z-30 w-[56vmax] h-[56vmax] rounded-full border-[4px] border-amber-300/80"
       />
 
       {/* WebGL Fallback Notice */}
@@ -2533,7 +2974,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       {/* ================================================================= */}
       {/* TOP HUD BAR (Zero Viewport Occlusion, Clean Unboxed Metadata)     */}
       {/* ================================================================= */}
-      <div className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-5 py-3.5 bg-gradient-to-b from-[#060913]/90 via-[#060913]/55 to-transparent">
+      <div className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-4 px-5 py-3.5 bg-gradient-to-b from-[#060913]/90 via-[#060913]/55 to-transparent">
         {/* Left: Score · Wave · WPM · Best */}
         <div className="pointer-events-auto flex items-center gap-3 text-sm whitespace-nowrap shrink-0">
           <button
@@ -2633,42 +3074,110 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
             </div>
           )}
 
-          <button
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setCameraMode((prev) => (prev === 'chase' ? 'cockpit_close' : 'chase'));
-              if (gameRef.current.phase === 'playing') inputRef.current?.focus();
-            }}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 hover:border-cyan-400/70 text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-            title="Đổi góc nhìn camera 3D"
-          >
-            {cameraMode === 'chase' ? 'Góc nhìn: Xa' : 'Góc nhìn: Cận'}
-          </button>
-
-          <button
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setMuted((m) => !m);
-              if (gameRef.current.phase === 'playing') inputRef.current?.focus();
-            }}
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              muted
-                ? 'border-slate-700/80 bg-[#0b1120]/90 text-slate-400 hover:text-slate-200'
-                : 'border-cyan-500/50 bg-[#0b1120]/90 text-cyan-300 hover:border-cyan-400'
-            }`}
-            title="Bật / Tắt âm thanh hiệu ứng"
-          >
-            {muted ? 'Âm thanh: Tắt' : 'Âm thanh: Bật'}
-          </button>
-
-          {phase === 'playing' && (
+          {/* Compact Gear Settings Button (consolidates Camera, Audio & Pause) */}
+          <div className="relative">
             <button
-              onClick={() => setPhase('paused')}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 hover:border-amber-400/70 text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                if (phase === 'playing') {
+                  setSettingsOpen(false);
+                  setPhase('paused');
+                } else if (phase === 'paused') {
+                  setPhase('playing');
+                  window.setTimeout(() => inputRef.current?.focus(), 20);
+                } else {
+                  setSettingsOpen((open) => !open);
+                }
+              }}
+              aria-label="Cài đặt"
+              title={phase === 'playing' ? 'Cài đặt & Tạm dừng (Esc)' : 'Cài đặt'}
+              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                settingsOpen || phase === 'paused'
+                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300'
+                  : 'border-slate-700/80 bg-[#0b1120]/90 hover:border-cyan-400/70 text-slate-200 hover:text-cyan-300'
+              }`}
             >
-              Tạm dừng
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-4 h-4"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
             </button>
-          )}
+
+            {/* Compact Settings Popover (on Menu & Game Over screens) */}
+            {settingsOpen && (phase === 'menu' || phase === 'gameover') && (
+              <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-700/90 bg-[#0b1120] p-3.5 shadow-xl">
+                <div className="text-xs font-bold text-slate-300 mb-3">Cài đặt</div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-400">Góc nhìn</span>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#050811] border border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setCameraMode('chase')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          cameraMode === 'chase'
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Xa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCameraMode('cockpit_close')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          cameraMode === 'cockpit_close'
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Cận
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-400">Âm thanh</span>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#050811] border border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setMuted(false)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          !muted
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Bật
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMuted(true)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          muted
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Tắt
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -2778,129 +3287,56 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
                 Chiêu cuối (Tab)
               </button>
             </div>
-
-            {wordMode === 'vi_accent' && (
-              <>
-                <span aria-hidden="true" className="h-5 w-px bg-slate-700/80" />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    setBuiltInTelex((v) => !v);
-                    inputRef.current?.focus();
-                  }}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    builtInTelex
-                      ? 'border-amber-400/80 bg-amber-500/15 text-amber-300'
-                      : 'border-slate-700 bg-[#060913]/90 text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Bật nếu máy tính chưa mở Unikey / EVKey"
-                >
-                  {builtInTelex ? 'Telex: Bật' : 'Telex: Tắt'}
-                </button>
-              </>
-            )}
           </div>
         </div>
       )}
 
       {/* ================================================================= */}
-      {/* LIVE 3D HANGAR / START OVERLAY                                    */}
+      {/* LIVE HANGAR / START OVERLAY (50% Black Backdrop, Minimal Copy)    */}
       {/* ================================================================= */}
       {phase === 'menu' && !webglError && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-end pb-8 px-4">
-          {/* Top-Center Minimal Title leaving center 3D starfighter visible */}
-          <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 text-center w-full max-w-2xl px-4">
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-end pb-10 px-4 bg-black/50">
+          {/* Top-Center Clean Title */}
+          <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 text-center w-full max-w-2xl px-4">
             <h1 className="font-display-scifi text-3xl sm:text-5xl font-bold text-white tracking-tight [text-wrap:balance]">
-              Chiến Cơ Không Gian 3D
+              Chiến Cơ Không Gian
             </h1>
-            <p className="mt-2 text-sm sm:text-base text-slate-300">
-              Gõ từ chính xác để khóa mục tiêu 3D, đánh chặn kẻ địch từ mọi hướng và hạ Chiến Hạm Boss.
-            </p>
           </div>
 
-          {/* Bottom Unified Launch Console */}
-          <div className="pointer-events-auto w-full max-w-3xl rounded-2xl border border-slate-700/80 bg-[#0b1120]/92 p-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-              {/* Word Mode Selector */}
-              <div>
-                <div className="text-xs font-semibold text-slate-400 mb-2">Chế độ từ vựng</div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#060913] border border-slate-800">
-                  {(['vi_no_accent', 'vi_accent', 'en'] as WordMode[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setWordMode(m)}
-                      className={`px-2.5 py-2 rounded-md text-xs font-bold transition-colors whitespace-nowrap truncate ${
-                        wordMode === m
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                      }`}
-                    >
-                      {WORD_MODE_LABELS[m]}
-                    </button>
-                  ))}
-                </div>
-                {wordMode === 'vi_accent' && (
-                  <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-400">
-                    <span>Hỗ trợ Unikey/EVKey hoặc bật Telex tích hợp:</span>
-                    <button
-                      type="button"
-                      onClick={() => setBuiltInTelex((v) => !v)}
-                      className={`px-2 py-1 rounded border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                        builtInTelex
-                          ? 'border-amber-400 text-amber-300 bg-amber-500/15'
-                          : 'border-slate-700 text-slate-300 hover:border-slate-500'
-                      }`}
-                    >
-                      {builtInTelex ? 'Telex tích hợp: Bật' : 'Telex tích hợp: Tắt'}
-                    </button>
-                  </div>
-                )}
+          {/* Bottom Compact Launch Console */}
+          <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border border-slate-700/80 bg-[#070b14]/90 p-5">
+            <div className="mb-5">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-400 mb-2.5">
+                <span>Độ khó</span>
+                <span className="text-cyan-300 tabular-nums">
+                  Kỷ lục: {currentBestScore.toLocaleString('vi-VN')}
+                </span>
               </div>
-
-              {/* Difficulty Selector */}
-              <div>
-                <div className="text-xs font-semibold text-slate-400 mb-2">Độ khó hành trình</div>
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#060913] border border-slate-800">
-                  {(['easy', 'normal', 'hard'] as DifficultyLevel[]).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDifficulty(d)}
-                      className={`px-3 py-2 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
-                        difficulty === d
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                      }`}
-                    >
-                      {DIFFICULTY_LABELS[d]}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                  <span>Chiêu cuối: phím Tab khi đạt 100%</span>
-                  <span className="text-cyan-300 font-semibold tabular-nums">
-                    Kỷ lục: {currentBestScore.toLocaleString('vi-VN')}
-                  </span>
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-lg bg-[#040710] border border-slate-800">
+                {DIFFICULTY_ORDER.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDifficulty(d)}
+                    className={`px-2.5 py-2.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      difficulty === d
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    }`}
+                  >
+                    {DIFFICULTY_LABELS[d]}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800">
-              <div className="text-xs text-slate-400 flex items-center gap-2 flex-wrap">
-                <span>Boss 3D cuối mỗi đợt</span>
-                <span aria-hidden="true">·</span>
-                <span>Combo Overdrive x4</span>
-                <span aria-hidden="true">·</span>
-                <span>Sóng xung kích Nova EMP</span>
-              </div>
+            <div className="flex justify-center pt-3 border-t border-slate-800/90">
               <button
                 type="button"
                 onClick={startGame}
-                className="w-full sm:w-auto px-8 py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display-scifi font-bold text-base tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="w-full sm:w-auto min-w-[220px] px-10 py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display-scifi font-bold text-base tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Bắt Đầu Bay
+                Khởi Hành
               </button>
             </div>
           </div>
@@ -2913,36 +3349,103 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       {phase === 'paused' && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#060913]/75 p-4">
           <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-[#0b1120] p-6 text-center">
-            <h2 className="font-display-scifi text-2xl font-bold text-white mb-2">
-              Đang Tạm Dừng
+            <h2 className="font-display-scifi text-2xl font-bold text-white mb-1">
+              Tạm Dừng
             </h2>
-            <p className="text-sm text-slate-400 mb-6">
-              Chế độ: {WORD_MODE_LABELS[wordMode]} · Độ khó: {DIFFICULTY_LABELS[difficulty]}
+            <p className="text-xs text-slate-400 mb-5">
+              Độ khó: {DIFFICULTY_LABELS[difficulty]}
             </p>
+
+            {/* Integrated Camera & Sound Controls */}
+            <div className="rounded-xl border border-slate-800 bg-[#060a14] p-3.5 mb-5 space-y-2.5 text-left">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-300">Góc nhìn</span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#0b1120] border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setCameraMode('chase')}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cameraMode === 'chase'
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Xa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCameraMode('cockpit_close')}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cameraMode === 'cockpit_close'
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Cận
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-300">Âm thanh</span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#0b1120] border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setMuted(false)}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      !muted
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Bật
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMuted(true)}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      muted
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Tắt
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={() => setPhase('playing')}
-                className="w-full py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-sm transition-colors"
+                onClick={() => {
+                  setPhase('playing');
+                  window.setTimeout(() => inputRef.current?.focus(), 20);
+                }}
+                className="w-full py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
               >
-                Tiếp Tục Bay
-              </button>
-              <button
-                type="button"
-                onClick={startGame}
-                className="w-full py-2.5 rounded-xl border border-slate-700 hover:border-amber-400 text-slate-200 font-semibold text-sm transition-colors"
-              >
-                Chơi Lại Từ Đầu
+                Tiếp Tục (Esc)
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  setSettingsOpen(false);
+                  startGame();
+                }}
+                className="w-full py-2.5 rounded-xl border border-slate-700 hover:border-amber-400 text-slate-200 font-semibold text-sm transition-colors cursor-pointer"
+              >
+                Chơi Lại
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
                   clearAllCombatEntities();
                   setPhase('menu');
                 }}
-                className="w-full py-2.5 rounded-xl border border-slate-800 hover:border-slate-600 text-slate-400 hover:text-slate-200 font-semibold text-sm transition-colors"
+                className="w-full py-2.5 rounded-xl border border-slate-800 hover:border-slate-600 text-slate-400 hover:text-slate-200 font-semibold text-sm transition-colors cursor-pointer"
               >
-                Đổi Chế Độ
+                Đổi Độ Khó
               </button>
             </div>
           </div>
@@ -2957,13 +3460,13 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#0b1120] p-6">
             <div className="text-center mb-5">
               <div className="text-xs font-semibold text-amber-400 mb-1">
-                {isNewRecord ? 'KỶ LỤC MỚI ĐƯỢC THIẾT LẬP' : 'KẾT THÚC NHIỆM VỤ'}
+                {isNewRecord ? 'KỶ LỤC MỚI' : 'KẾT THÚC'}
               </div>
               <h2 className="font-display-scifi text-3xl font-bold text-white">
                 {hud.score.toLocaleString('vi-VN')} điểm
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                {WORD_MODE_LABELS[wordMode]} · {DIFFICULTY_LABELS[difficulty]} · Kỷ lục:{' '}
+                {DIFFICULTY_LABELS[difficulty]} · Kỷ lục:{' '}
                 {Math.max(currentBestScore, hud.score).toLocaleString('vi-VN')}
               </p>
             </div>
