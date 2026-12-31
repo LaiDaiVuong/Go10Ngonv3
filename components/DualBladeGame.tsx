@@ -30,6 +30,12 @@ import {
 } from '../utils/dualBlade3DModels';
 import { dualBladeAudio } from '../utils/dualBladeAudio';
 import DualBladeMap from './DualBladeMap';
+import {
+  InGameSpotlightTutorial,
+  TutorialCompleteToast,
+} from './MouseStageTutorial';
+
+type DualTutorialStep = 'none' | 'approach_left' | 'slash_left' | 'approach_right' | 'slash_right';
 
 interface DualBladeGameProps {
   onExit: () => void;
@@ -115,7 +121,33 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
   const [phase, setPhase] = useState<GamePhase>('intro');
   const [muted, setMuted] = useState(false);
   const [marks, setMarks] = useState<FloatingMark[]>([]);
+  const [tutorialStep, setTutorialStep] = useState<DualTutorialStep>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    vw: number;
+    vh: number;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+  const seenTutorialsRef = useRef<Set<number>>(new Set());
+  const toastTimeoutRef = useRef<number | null>(null);
   const markIdRef = useRef(0);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = window.setTimeout(() => {
+      setTutorialToast(null);
+      toastTimeoutRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   const [hud, setHud] = useState<HudSnapshot>({
     playMode: 'endless',
@@ -155,15 +187,20 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
     rightCd: 0,
     leftChopHit: false,
     rightChopHit: false,
+    tutorialStep: 'none' as DualTutorialStep,
+    tutorialEnemyId: -1,
+    tutorialDelay: 0,
   });
 
   const engineHooksRef = useRef<{
-    startRun: (mode: PlayMode, stageId: number) => void;
+    startRun: (mode: PlayMode, stageId: number, guided?: boolean) => void;
+    startGuidedTutorial: () => void;
     applyBiome: (biome: DualBiomeId) => void;
     clearArenaEntities: () => void;
     handleActionClick: (isRight: boolean) => void;
   }>({
     startRun: () => {},
+    startGuidedTutorial: () => {},
     applyBiome: () => {},
     clearArenaEntities: () => {},
     handleActionClick: () => {},
@@ -212,10 +249,15 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
   }, []);
 
   const handleStartEndless = useCallback(() => {
-    engineHooksRef.current.startRun('endless', 1);
+    const shouldGuide = !seenTutorialsRef.current.has(0);
+    engineHooksRef.current.startRun('endless', 1, shouldGuide);
   }, []);
 
   const handleOpenMap = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialEnemyId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     simRef.current.phase = 'map';
     engineHooksRef.current.clearArenaEntities();
     setPhase('map');
@@ -229,10 +271,31 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
 
   const handleStartStage = useCallback((stageId: number) => {
     setSelectedStageId(stageId);
-    engineHooksRef.current.startRun('stages', stageId);
+    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId);
+    engineHooksRef.current.startRun('stages', stageId, shouldGuide);
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    const s = simRef.current;
+    seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageSpec.id);
+    s.tutorialStep = 'none';
+    s.tutorialEnemyId = -1;
+    s.tutorialDelay = 0;
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (simRef.current.phase === 'playing') {
+      engineHooksRef.current.startGuidedTutorial();
+    }
   }, []);
 
   const handleBackToIntro = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialEnemyId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     simRef.current.phase = 'intro';
     engineHooksRef.current.clearArenaEntities();
     engineHooksRef.current.applyBiome('citadel');
@@ -240,6 +303,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
   }, []);
 
   const handleResetProgress = useCallback(() => {
+    seenTutorialsRef.current.clear();
     const cur = progressRef.current;
     const updated: DualBladeProgress = {
       ...cur,
@@ -270,6 +334,10 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
   const handleFinishEndless = useCallback(() => {
     const s = simRef.current;
     if (s.playMode !== 'endless') return;
+    s.tutorialStep = 'none';
+    s.tutorialEnemyId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     s.phase = 'endless_summary';
     engineHooksRef.current.clearArenaEntities();
     const cur = progressRef.current;
@@ -614,6 +682,29 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       s.spawnedCount += 1;
     };
 
+    const spawnTutorialEnemy = (lane: EnemyLane, countTowardStage: boolean) => {
+      const s = simRef.current;
+      const baseX = lane === 'left' ? -2.65 : 2.65;
+      const id = s.nextEnemyId++;
+      const inst = spawnCuteMonsterModel(
+        id,
+        lane,
+        'raider',
+        monsterAssets,
+        baseX,
+        -22,
+        13.5,
+        0
+      );
+      scene.add(inst.group);
+      activeEnemies.push(inst);
+      if (countTowardStage) {
+        s.spawnedCount += 1;
+      }
+      s.tutorialEnemyId = id;
+      return inst;
+    };
+
     const triggerStageClear = () => {
       const s = simRef.current;
       s.phase = 'stage_clear';
@@ -741,7 +832,28 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
         );
       }
 
+      const killedId = target.id;
       removeEnemyAt(enemyIdx);
+
+      // Advance live interactive tutorial steps when the spotlighted monster is slain!
+      if (killedId === s.tutorialEnemyId) {
+        if (s.tutorialStep === 'slash_left' || s.tutorialStep === 'approach_left') {
+          s.tutorialEnemyId = -1;
+          s.tutorialDelay = 0.4;
+          s.tutorialStep = 'approach_right';
+          setTutorialStep('approach_right');
+          setTutorialSpot(null);
+        } else if (s.tutorialStep === 'slash_right' || s.tutorialStep === 'approach_right') {
+          seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageSpec.id);
+          s.tutorialEnemyId = -1;
+          s.tutorialDelay = 0;
+          s.tutorialStep = 'none';
+          s.spawnTimer = 0.65;
+          setTutorialStep('none');
+          setTutorialSpot(null);
+          showTutorialToast('Chém cực chuẩn! Bảo vệ cổng thành nhé!');
+        }
+      }
 
       if (s.playMode === 'endless') {
         const nextWave = Math.floor(s.kills / 10) + 1;
@@ -757,7 +869,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       syncHud();
     };
 
-    const startRun = (mode: PlayMode, stageId: number) => {
+    const startRun = (mode: PlayMode, stageId: number, guided = false) => {
       const s = simRef.current;
       clearArenaEntities();
       s.playMode = mode;
@@ -779,12 +891,44 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       s.rightCd = 0;
       s.leftChopHit = false;
       s.rightChopHit = false;
+      s.tutorialStep = 'none';
+      s.tutorialEnemyId = -1;
+      s.tutorialDelay = 0;
       s.phase = 'playing';
 
       guardian.coreCrystal.visible = true;
       applyBiome(mode === 'endless' ? 'citadel' : s.stageSpec.biome);
+
+      if (guided) {
+        s.tutorialStep = 'approach_left';
+        spawnTutorialEnemy('left', mode === 'stages');
+        setTutorialStep('approach_left');
+        setTutorialSpot(null);
+      } else {
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
+
       syncHud();
       setPhase('playing');
+    };
+
+    const startGuidedTutorial = () => {
+      const s = simRef.current;
+      if (s.phase !== 'playing') return;
+      s.tutorialDelay = 0;
+      s.tutorialStep = 'approach_left';
+      // Pick an existing alive left enemy in front or spawn a guided practice one
+      const existingLeft = activeEnemies.find((e) => e.alive && e.lane === 'left' && e.z < -2.4);
+      if (existingLeft) {
+        s.tutorialEnemyId = existingLeft.id;
+      } else {
+        const countToward =
+          s.playMode === 'stages' && s.spawnedCount < s.stageSpec.totalTargets;
+        spawnTutorialEnemy('left', countToward);
+      }
+      setTutorialStep('approach_left');
+      setTutorialSpot(null);
     };
 
     /**
@@ -816,6 +960,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
 
     engineHooksRef.current = {
       startRun,
+      startGuidedTutorial,
       applyBiome,
       clearArenaEntities,
       handleActionClick,
@@ -836,9 +981,14 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
     domEl.addEventListener('pointerdown', onPointerDown);
     domEl.addEventListener('contextmenu', onContextMenu);
 
+    let lastW = Math.max(container.clientWidth, 320);
+    let lastH = Math.max(container.clientHeight, 240);
+
     const handleResize = () => {
       const w = Math.max(container.clientWidth, 320);
       const h = Math.max(container.clientHeight, 240);
+      lastW = w;
+      lastH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -857,6 +1007,8 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
     let frameId = 0;
     let prevTime = performance.now();
     let elapsed = 0;
+    let lastSpotEmit = 0;
+    let lastSpotSig = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -904,7 +1056,17 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
         const canSpawnMore =
           s.playMode === 'endless' || s.spawnedCount < s.stageSpec.totalTargets;
 
-        if (canSpawnMore && activeEnemies.length < maxSim) {
+        const isGuided = s.tutorialStep !== 'none';
+        if (s.tutorialStep === 'approach_right' && s.tutorialEnemyId === -1) {
+          s.tutorialDelay -= dt;
+          if (s.tutorialDelay <= 0) {
+            const countToward =
+              s.playMode === 'stages' && s.spawnedCount < s.stageSpec.totalTargets;
+            spawnTutorialEnemy('right', countToward);
+          }
+        }
+
+        if (!isGuided && canSpawnMore && activeEnemies.length < maxSim) {
           s.spawnTimer -= dt;
           if (s.spawnTimer <= 0) {
             // Enforce guaranteed physical distance spacing so monsters stay well-separated!
@@ -925,7 +1087,24 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
         // 1. Advance & Animate Cute 3D Monsters
         for (let i = activeEnemies.length - 1; i >= 0; i--) {
           const e = activeEnemies[i];
-          e.z += e.speed * dt;
+          const isTutTarget = e.id === s.tutorialEnemyId;
+          if (!isGuided) {
+            e.z += e.speed * dt;
+          } else if (isTutTarget && (s.tutorialStep === 'approach_left' || s.tutorialStep === 'approach_right')) {
+            e.z += e.speed * dt;
+            if (e.z >= -3.4) {
+              e.z = -3.4;
+              if (s.tutorialStep === 'approach_left') {
+                s.leftCd = 0;
+                s.tutorialStep = 'slash_left';
+                setTutorialStep('slash_left');
+              } else {
+                s.rightCd = 0;
+                s.tutorialStep = 'slash_right';
+                setTutorialStep('slash_right');
+              }
+            }
+          }
           const sway = Math.sin(elapsed * e.swayFreq + e.swayPhase) * e.swayAmp;
           const curX =
             e.lane === 'left'
@@ -1127,6 +1306,40 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       const idleX = s.phase === 'intro' ? Math.sin(elapsed * 0.45) * 0.85 : 0;
       camera.position.set(baseCamPos.x + idleX + sx, baseCamPos.y + sy, baseCamPos.z);
       camera.lookAt(baseLookAt);
+      camera.updateMatrixWorld();
+
+      // Project frozen tutorial monster to screen coordinates for live spotlight coaching
+      if (
+        s.phase === 'playing' &&
+        (s.tutorialStep === 'slash_left' || s.tutorialStep === 'slash_right') &&
+        lastW > 0 &&
+        lastH > 0
+      ) {
+        const tutEnemy = activeEnemies.find((en) => en.alive && en.id === s.tutorialEnemyId);
+        if (tutEnemy) {
+          if (now - lastSpotEmit >= 32) {
+            lastSpotEmit = now;
+            _projVec
+              .set(tutEnemy.group.position.x, 1.25, tutEnemy.group.position.z)
+              .project(camera);
+            const px = Math.round(
+              THREE.MathUtils.clamp(((_projVec.x + 1) * 0.5) * lastW, 88, lastW - 88)
+            );
+            const py = Math.round(
+              THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 108, lastH - 96)
+            );
+            const r = Math.round(THREE.MathUtils.clamp(lastH * 0.16, 76, 114));
+            const sig = `${px},${py},${r},${lastW},${lastH},${s.tutorialStep}`;
+            if (sig !== lastSpotSig) {
+              lastSpotSig = sig;
+              setTutorialSpot({ x: px, y: py, r, vw: lastW, vh: lastH });
+            }
+          }
+        }
+      } else if (lastSpotSig !== '') {
+        lastSpotSig = '';
+        setTutorialSpot(null);
+      }
 
       if (composer && !isSoftwareGl) {
         composer.render();
@@ -1173,7 +1386,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       envRT.dispose();
       renderer.dispose();
     };
-  }, [syncHud, pushMark]);
+  }, [syncHud, pushMark, showTutorialToast]);
 
   const totalEarnedStars = (Object.values(progress.bestStars) as number[]).reduce(
     (a, b) => a + b,
@@ -1211,7 +1424,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
       )}
 
       {/* MINIMAL ICONIC TOP HUD BAR */}
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-3 px-4 py-3">
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between gap-3 px-4 py-3">
         <div className="pointer-events-auto flex items-center shrink-0">
           <button
             type="button"
@@ -1261,6 +1474,15 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {phase === 'playing' && tutorialStep === 'none' && (
+            <button
+              type="button"
+              onClick={handleOpenTutorial}
+              className="px-3 h-9 rounded-lg bg-slate-950/85 hover:bg-slate-900 border border-amber-400/35 text-xs font-semibold text-amber-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hướng dẫn
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1313,6 +1535,42 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
           )}
         </div>
       </header>
+
+      {/* DIRECT IN-GAME SPOTLIGHT TUTORIAL (Blur surroundings, spotlight Left/Right monster + blinking mouse button) */}
+      {phase === 'playing' &&
+        (tutorialStep === 'slash_left' || tutorialStep === 'slash_right') &&
+        tutorialSpot && (
+          <InGameSpotlightTutorial
+            spotlights={[{ x: tutorialSpot.x, y: tutorialSpot.y, r: tutorialSpot.r }]}
+            avoidZones={[
+              {
+                x: tutorialSpot.vw * 0.5,
+                y: tutorialSpot.vh * 0.78,
+                r: Math.round(tutorialSpot.vh * 0.22),
+              },
+            ]}
+            preferredDock="top"
+            viewportWidth={tutorialSpot.vw}
+            viewportHeight={tutorialSpot.vh}
+            gesture={tutorialStep === 'slash_left' ? 'left_click' : 'right_click'}
+            title={
+              tutorialStep === 'slash_left'
+                ? 'Quái bên TRÁI — Nhấn chuột trái!'
+                : 'Quái bên PHẢI — Nhấn chuột phải!'
+            }
+            subtitle={
+              tutorialStep === 'slash_left'
+                ? 'Bấm nút chuột trái nhấp nháy để vung kiếm trái chém quái'
+                : 'Bấm nút chuột phải nhấp nháy để vung kiếm phải chém quái'
+            }
+            stepIndex={tutorialStep === 'slash_left' ? 1 : 2}
+            totalSteps={2}
+            accent={tutorialStep === 'slash_left' ? 'rose' : 'cyan'}
+            onSkip={handleSkipTutorial}
+          />
+        )}
+
+      {tutorialToast && <TutorialCompleteToast message={tutorialToast} accent="rose" />}
 
       {/* FLOATING SCORE / HIT MARKS */}
       {phase === 'playing' && marks.length > 0 && (

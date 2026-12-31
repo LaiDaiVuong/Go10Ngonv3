@@ -24,6 +24,12 @@ import {
 } from '../utils/oceanDiver3DModels';
 import { oceanDiverAudio } from '../utils/oceanDiverAudio';
 import OceanExplorationMap from './OceanExplorationMap';
+import {
+  InGameSpotlightTutorial,
+  TutorialCompleteToast,
+} from './MouseStageTutorial';
+
+type OceanTutorialStep = 'none' | 'scroll_up' | 'scroll_down';
 
 interface OceanDiverGameProps {
   onExit: () => void;
@@ -95,6 +101,7 @@ function saveOceanProgress(prog: OceanProgress) {
 
 // Pre-allocated math helpers outside the render loop (zero GC)
 const _dummy = new THREE.Object3D();
+const _projVec = new THREE.Vector3();
 
 interface BurstParticle {
   mesh: THREE.Mesh;
@@ -197,7 +204,35 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
   const [invertScroll, setInvertScroll] = useState(false);
   const [webglError, setWebglError] = useState(false);
   const [callouts, setCallouts] = useState<FloatingCallout[]>([]);
+  const [tutorialStep, setTutorialStep] = useState<OceanTutorialStep>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    vw: number;
+    vh: number;
+    toX: number;
+    toY: number;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+  const seenTutorialsRef = useRef<Set<number>>(new Set());
+  const toastTimeoutRef = useRef<number | null>(null);
   const calloutIdRef = useRef(0);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = window.setTimeout(() => {
+      setTutorialToast(null);
+      toastTimeoutRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   const pushCallout = useCallback((text: string, colorClass: string, subY: number) => {
     const id = ++calloutIdRef.current;
@@ -261,6 +296,9 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     killedByMine: false,
     keyUp: false,
     keyDown: false,
+    tutorialStep: 'none' as OceanTutorialStep,
+    tutorialStartY: 0,
+    tutorialPeakY: 0,
     progress: loadOceanProgress(),
     loadStageFn: null as ((stageId: number, startPlaying: boolean) => void) | null,
     loadEndlessFn: null as ((startZone: OceanZoneId) => void) | null,
@@ -325,6 +363,9 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     const s = simRef.current;
     s.playMode = 'stages';
     s.phase = 'map';
+    s.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialSpot(null);
     setPhase('map');
     s.loadStageFn?.(s.stageId, false);
   }, []);
@@ -333,26 +374,69 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     const spec = OCEAN_STAGES.find((st) => st.id === stageId);
     if (spec) setSelectedZone(spec.zone);
     setSelectedStageId(stageId);
-    simRef.current.playMode = 'stages';
-    simRef.current.stageId = stageId;
-    simRef.current.phase = 'playing';
+    const s = simRef.current;
+    s.playMode = 'stages';
+    s.stageId = stageId;
+    s.phase = 'playing';
     setPhase('playing');
-    simRef.current.loadStageFn?.(stageId, true);
+    s.loadStageFn?.(stageId, true);
+    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId)) {
+      s.tutorialStartY = 0;
+      s.tutorialPeakY = 0;
+      s.tutorialStep = 'scroll_up';
+      setTutorialStep('scroll_up');
+    } else {
+      s.tutorialStep = 'none';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+    }
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    const s = simRef.current;
+    seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageId);
+    s.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    const s = simRef.current;
+    if (s.phase === 'playing') {
+      s.tutorialStartY = s.subY;
+      s.tutorialPeakY = s.subY;
+      s.tutorialStep = 'scroll_up';
+      setTutorialStep('scroll_up');
+    }
   }, []);
 
   const handleStartEndless = useCallback(
     (startZone?: OceanZoneId) => {
       const zone = startZone ?? selectedZone;
-      simRef.current.playMode = 'endless';
-      simRef.current.phase = 'playing';
+      const s = simRef.current;
+      s.playMode = 'endless';
+      s.phase = 'playing';
       setPhase('playing');
-      simRef.current.loadEndlessFn?.(zone);
+      s.loadEndlessFn?.(zone);
+      if (!seenTutorialsRef.current.has(0)) {
+        s.tutorialStartY = 0;
+        s.tutorialPeakY = 0;
+        s.tutorialStep = 'scroll_up';
+        setTutorialStep('scroll_up');
+      } else {
+        s.tutorialStep = 'none';
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
     },
     [selectedZone]
   );
 
   const handleFinishEndless = useCallback(() => {
     const s = simRef.current;
+    s.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialSpot(null);
     const dist = Math.max(0, Math.round(s.subX));
     const nextProg: OceanProgress = {
       ...s.progress,
@@ -382,6 +466,9 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
 
   const handleBackToIntro = useCallback(() => {
     const s = simRef.current;
+    s.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialSpot(null);
     s.playMode = 'stages';
     s.phase = 'intro';
     setPhase('intro');
@@ -389,6 +476,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
   }, []);
 
   const handleResetProgress = useCallback(() => {
+    seenTutorialsRef.current.clear();
     const s = simRef.current;
     const nextProg: OceanProgress = {
       ...s.progress,
@@ -1173,6 +1261,8 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     let elapsedSec = 0;
     let hudAccum = 0;
     let bubbleEmitAccum = 0;
+    let lastSpotEmit = 0;
+    let lastSpotSig = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1361,17 +1451,41 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
           s.targetY = THREE.MathUtils.clamp(s.targetY - 5.2 * dt, DIVE_MIN_Y, DIVE_MAX_Y);
         }
 
-        // Calm, comfortable submarine speed (with very gentle progression in Endless Mode)
-        const baseSpeed =
-          s.playMode === 'endless'
-            ? 4.8 + Math.min(2.4, s.subX * 0.0025)
-            : activeSpec.swimSpeed;
-        const speedMult = s.boostTimer > 0 ? 1.24 : 1.0;
-        s.subX += baseSpeed * speedMult * dt;
+        // Calm, comfortable submarine speed (pause horizontal cruise while live scroll tutorial is active)
+        const isGuided = s.tutorialStep !== 'none';
+        if (!isGuided) {
+          const baseSpeed =
+            s.playMode === 'endless'
+              ? 4.8 + Math.min(2.4, s.subX * 0.0025)
+              : activeSpec.swimSpeed;
+          const speedMult = s.boostTimer > 0 ? 1.24 : 1.0;
+          s.subX += baseSpeed * speedMult * dt;
+        }
 
         const prevY = s.subY;
         s.subY = THREE.MathUtils.damp(s.subY, s.targetY, 10.0, dt);
         s.subVy = (s.subY - prevY) / Math.max(0.004, dt);
+
+        // Live scroll tutorial progression (Step 1: Scroll UP -> Step 2: Scroll DOWN -> Done!)
+        if (s.tutorialStep === 'scroll_up') {
+          if (s.subY > s.tutorialPeakY) s.tutorialPeakY = s.subY;
+          const climbTarget = Math.min(DIVE_MAX_Y - 0.35, s.tutorialStartY + 1.05);
+          if (s.subY >= climbTarget) {
+            s.tutorialPeakY = s.subY;
+            s.tutorialStep = 'scroll_down';
+            setTutorialStep('scroll_down');
+          }
+        } else if (s.tutorialStep === 'scroll_down') {
+          const diveTarget = Math.max(DIVE_MIN_Y + 0.35, s.tutorialPeakY - 1.55);
+          if (s.subY <= diveTarget) {
+            seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageId);
+            s.tutorialStep = 'none';
+            setTutorialStep('none');
+            setTutorialSpot(null);
+            lastSpotSig = '';
+            showTutorialToast('Tuyệt vời! Bám theo ngọc trai và né san hô nhé!');
+          }
+        }
 
         // Endless Mode: stream upcoming chunks ahead, prune behind, and cycle ocean biomes every 160m!
         if (s.playMode === 'endless' && currentWorld) {
@@ -1455,7 +1569,8 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
             }
           }
 
-          // Submarine hull hitbox — 1 life only: any collision shatters the submarine!
+          // Submarine hull hitbox — 1 life only: any collision shatters the submarine! (Safe during guided tutorial)
+          if (s.tutorialStep === 'none') {
           const subRx = 0.72;
           const subRy = 0.46;
           for (let i = 0; i < currentWorld.obstacles.length; i++) {
@@ -1498,6 +1613,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
               triggerSubmarineDestruction(hitMsg, ob);
               break;
             }
+          }
           }
         }
 
@@ -1555,6 +1671,35 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
         camZDist
       );
       camera.lookAt(s.subX + lookAheadX + 1.2, s.subY * 0.16, 0);
+      camera.updateMatrixWorld();
+
+      // Project submarine 3D position to screen coords for the live spotlight tutorial
+      if (s.phase === 'playing' && s.tutorialStep !== 'none' && lastW > 0 && lastH > 0) {
+        if (now - lastSpotEmit >= 32) {
+          lastSpotEmit = now;
+          _projVec.set(s.subX, s.subY, 0).project(camera);
+          const sx = Math.round(
+            THREE.MathUtils.clamp((( _projVec.x + 1) * 0.5) * lastW, 88, lastW - 88)
+          );
+          const sy = Math.round(
+            THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 108, lastH - 96)
+          );
+          const r = Math.round(THREE.MathUtils.clamp(lastH * 0.145, 72, 108));
+          const toX = sx;
+          const toY =
+            s.tutorialStep === 'scroll_up'
+              ? Math.max(82, sy - r - 64)
+              : Math.min(lastH - 36, sy + r + 64);
+          const sig = `${sx},${sy},${r},${toY},${lastW},${lastH},${s.tutorialStep}`;
+          if (sig !== lastSpotSig) {
+            lastSpotSig = sig;
+            setTutorialSpot({ x: sx, y: sy, r, vw: lastW, vh: lastH, toX, toY });
+          }
+        }
+      } else if (lastSpotSig !== '') {
+        lastSpotSig = '';
+        setTutorialSpot(null);
+      }
 
       // Animate subtle flowing hydro-current speed streaks around the submarine
       const streakBoost = s.boostTimer > 0 ? 2.15 : 1.0;
@@ -1711,7 +1856,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
       envRT.dispose();
       renderer.dispose();
     };
-  }, [syncHudFromSim, pushCallout]);
+  }, [syncHudFromSim, pushCallout, showTutorialToast]);
 
   const totalEarnedStars = (Object.values(progress.bestStars) as number[]).reduce(
     (acc, n) => acc + n,
@@ -1749,7 +1894,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
       )}
 
       {/* MINIMAL ICONIC TOP HUD BAR */}
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-3 px-4 py-3">
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between gap-3 px-4 py-3">
         <div className="pointer-events-auto flex items-center shrink-0">
           <button
             type="button"
@@ -1795,6 +1940,15 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {phase === 'playing' && tutorialStep === 'none' && (
+            <button
+              type="button"
+              onClick={handleOpenTutorial}
+              className="px-3 h-9 rounded-lg bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/35 text-xs font-semibold text-cyan-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hướng dẫn
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1846,6 +2000,55 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
           )}
         </div>
       </header>
+
+      {/* DIRECT IN-GAME SPOTLIGHT TUTORIAL (Blur surroundings, spotlight submarine + blinking scroll wheel) */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <InGameSpotlightTutorial
+          spotlights={[{ x: tutorialSpot.x, y: tutorialSpot.y, r: tutorialSpot.r }]}
+          guideArrow={
+            tutorialStep === 'scroll_up'
+              ? {
+                  fromX: tutorialSpot.x,
+                  fromY: tutorialSpot.y - tutorialSpot.r - 6,
+                  toX: tutorialSpot.toX,
+                  toY: tutorialSpot.toY,
+                }
+              : {
+                  fromX: tutorialSpot.x,
+                  fromY: tutorialSpot.y + tutorialSpot.r + 6,
+                  toX: tutorialSpot.toX,
+                  toY: tutorialSpot.toY,
+                }
+          }
+          avoidZones={[
+            {
+              x: tutorialSpot.vw * 0.52,
+              y: tutorialSpot.vh * 0.52,
+              r: Math.round(tutorialSpot.vh * 0.2),
+            },
+          ]}
+          preferredDock="top"
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          gesture={tutorialStep === 'scroll_up' ? 'scroll_up' : 'scroll_down'}
+          title={
+            tutorialStep === 'scroll_up'
+              ? 'Cuộn con lăn chuột LÊN'
+              : 'Cuộn con lăn chuột XUỐNG'
+          }
+          subtitle={
+            tutorialStep === 'scroll_up'
+              ? 'Lăn bánh xe lên trên để đưa tàu ngầm nổi lên'
+              : 'Lăn bánh xe xuống dưới để đưa tàu ngầm lặn xuống'
+          }
+          stepIndex={tutorialStep === 'scroll_up' ? 1 : 2}
+          totalSteps={2}
+          accent="cyan"
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TutorialCompleteToast message={tutorialToast} accent="cyan" />}
 
       {/* MINIMAL VERTICAL DEPTH GAUGE (RIGHT EDGE) */}
       {(phase === 'playing' || phase === 'paused') && (

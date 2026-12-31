@@ -20,6 +20,9 @@ import {
 } from '../utils/dragDrop3DModels';
 import { dragDropAudio } from '../utils/dragDropAudio';
 import KnightJourneyMap from './KnightJourneyMap';
+import { InGameSpotlightTutorial, SpotlightHole } from './MouseStageTutorial';
+
+type KnightTutorialStep = 'none' | 'hover' | 'grab' | 'drag' | 'release';
 
 interface PhoenixDragDropGameProps {
   onExit: () => void;
@@ -64,6 +67,7 @@ const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _groundDragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.45);
 const _planeHit = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
 const _moteDummy = new THREE.Object3D();
 
 interface SparkParticle {
@@ -114,6 +118,14 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
   const [muted, setMuted] = useState(false);
   const [webglError, setWebglError] = useState(false);
   const [cursorMode, setCursorMode] = useState<'default' | 'grab' | 'grabbing'>('default');
+  const [tutorialStep, setTutorialStep] = useState<KnightTutorialStep>('none');
+  const [tutorialLayout, setTutorialLayout] = useState<{
+    spotlights: SpotlightHole[];
+    guideArrow?: { fromX: number; fromY: number; toX: number; toY: number };
+    vw: number;
+    vh: number;
+  } | null>(null);
+  const seenTutorialsRef = useRef<Set<number>>(new Set());
 
   const initialSpec = DRAG_STAGES[0];
   const [hud, setHud] = useState<HudState>({
@@ -162,6 +174,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
     noticeTimer: 0,
     stepAlt: false,
     activePointerId: null as number | null,
+    tutorialStep: 'none' as KnightTutorialStep,
     progress: loadProgress(),
     loadStageFn: null as ((stageId: number, startPlaying: boolean) => void) | null,
   });
@@ -196,6 +209,34 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
     simRef.current.phase = 'playing';
     setPhase('playing');
     simRef.current.loadStageFn?.(stageId, true);
+    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId)) {
+      simRef.current.tutorialStep = 'hover';
+      setTutorialStep('hover');
+      setTutorialLayout(null);
+    } else {
+      simRef.current.tutorialStep = 'none';
+      setTutorialStep('none');
+      setTutorialLayout(null);
+    }
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    seenTutorialsRef.current.add(simRef.current.stageId);
+    simRef.current.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialLayout(null);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (simRef.current.phase === 'playing') {
+      const nextStep: KnightTutorialStep = simRef.current.isGrabbed
+        ? simRef.current.overGoal
+          ? 'release'
+          : 'drag'
+        : 'hover';
+      simRef.current.tutorialStep = nextStep;
+      setTutorialStep(nextStep);
+    }
   }, []);
 
   const handleTogglePause = useCallback(() => {
@@ -212,6 +253,9 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
   }, []);
 
   const handleBackToIntro = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    setTutorialStep('none');
+    setTutorialLayout(null);
     const s = simRef.current;
     s.phase = 'intro';
     s.isGrabbed = false;
@@ -230,6 +274,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
 
   const handleResetProgress = useCallback(() => {
     const fresh: StageProgress = { completedStages: [], bestStars: {}, bestTimes: {} };
+    seenTutorialsRef.current.clear();
     simRef.current.progress = fresh;
     saveProgress(fresh);
     setProgress(fresh);
@@ -719,6 +764,13 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
       spawnParticles(activeSpec.goal.x, 1.35, activeSpec.goal.z, 0xfde047, 32, 6.2, 5.4);
       spawnParticles(activeSpec.goal.x, 1.55, activeSpec.goal.z, 0x34d399, 22, 5.0, 4.5);
 
+      if (s.tutorialStep !== 'none') {
+        seenTutorialsRef.current.add(activeSpec.id);
+        s.tutorialStep = 'none';
+        setTutorialStep('none');
+        setTutorialLayout(null);
+      }
+
       syncHudFromSim();
       setPhase('stage_clear');
     };
@@ -751,6 +803,10 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
         setCursorMode('grabbing');
         dragDropAudio.playGrab();
         spawnParticles(s.heroX, 0.5, s.heroZ, 0xfde047, 10, 2.8, 2.2);
+        if (s.tutorialStep === 'hover' || s.tutorialStep === 'grab') {
+          s.tutorialStep = 'drag';
+          setTutorialStep('drag');
+        }
         syncHudFromSim();
       }
     };
@@ -771,6 +827,13 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
         lastHoverCheck = now;
         const close = pt !== null && Math.hypot(pt.x - s.heroX, pt.z - s.heroZ) <= 1.85;
         setCursorMode(close ? 'grab' : 'default');
+        if (s.tutorialStep === 'hover' && close) {
+          s.tutorialStep = 'grab';
+          setTutorialStep('grab');
+        } else if (s.tutorialStep === 'grab' && !close) {
+          s.tutorialStep = 'hover';
+          setTutorialStep('hover');
+        }
       }
     };
 
@@ -800,6 +863,8 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
     let prevTime = performance.now();
     let elapsedSec = 0;
     let hudAccum = 0;
+    let tutSyncAccum = 0;
+    let lastSig = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1105,6 +1170,78 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
         s.vz = (s.heroZ - prevZ) / Math.max(0.004, dt);
         knight.root.position.set(s.heroX, s.heroY, s.heroZ);
 
+        // Sync live tutorial steps & 3D->2D spotlight projection
+        if (s.tutorialStep !== 'none') {
+          if (!s.isGrabbed && (s.tutorialStep === 'drag' || s.tutorialStep === 'release')) {
+            s.tutorialStep = 'hover';
+            setTutorialStep('hover');
+          } else if (s.isGrabbed) {
+            const desired: KnightTutorialStep = s.overGoal ? 'release' : 'drag';
+            if (s.tutorialStep !== desired) {
+              s.tutorialStep = desired;
+              setTutorialStep(desired);
+            }
+          }
+
+          tutSyncAccum += dt;
+          if (tutSyncAccum >= 0.035 || !lastSig) {
+            tutSyncAccum = 0;
+            _projVec.set(s.heroX, Math.max(0, s.heroY) + 0.9, s.heroZ).project(camera);
+            const kx = THREE.MathUtils.clamp(((_projVec.x + 1) * 0.5) * lastW, 56, lastW - 56);
+            const ky = THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 80, lastH - 56);
+
+            _projVec.set(activeSpec.goal.x, 0.7, activeSpec.goal.z).project(camera);
+            const gx = THREE.MathUtils.clamp(((_projVec.x + 1) * 0.5) * lastW, 56, lastW - 56);
+            const gy = THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 80, lastH - 56);
+
+            const rKnight = Math.round(Math.max(58, Math.min(82, lastH * 0.11)));
+            const rGoal = Math.round(Math.max(62, Math.min(88, lastH * 0.12)));
+
+            const sig = `${s.tutorialStep}:${Math.round(kx / 2)}:${Math.round(ky / 2)}:${Math.round(
+              gx / 2
+            )}:${Math.round(gy / 2)}:${lastW}`;
+            if (sig !== lastSig) {
+              lastSig = sig;
+              if (s.tutorialStep === 'hover' || s.tutorialStep === 'grab') {
+                setTutorialLayout({
+                  spotlights: [{ x: kx, y: ky, r: rKnight }],
+                  vw: lastW,
+                  vh: lastH,
+                });
+              } else if (s.tutorialStep === 'drag') {
+                const dxG = gx - kx;
+                const dyG = gy - ky;
+                const dG = Math.hypot(dxG, dyG) || 1;
+                setTutorialLayout({
+                  spotlights: [
+                    { x: gx, y: gy, r: rGoal, color: '#34d399' },
+                    { x: kx, y: ky, r: rKnight - 10, color: '#fbbf24' },
+                  ],
+                  guideArrow:
+                    dG > rKnight + rGoal + 16
+                      ? {
+                          fromX: kx + (dxG / dG) * (rKnight - 6),
+                          fromY: ky + (dyG / dG) * (rKnight - 6),
+                          toX: gx - (dxG / dG) * (rGoal + 6),
+                          toY: gy - (dyG / dG) * (rGoal + 6),
+                        }
+                      : undefined,
+                  vw: lastW,
+                  vh: lastH,
+                });
+              } else {
+                setTutorialLayout({
+                  spotlights: [{ x: gx, y: gy, r: rGoal, color: '#34d399' }],
+                  vw: lastW,
+                  vh: lastH,
+                });
+              }
+            }
+          }
+        } else {
+          lastSig = '';
+        }
+
         hudAccum += dt;
         if (hudAccum >= 0.12) {
           hudAccum = 0;
@@ -1270,7 +1407,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
 
       {/* TOP HUD BAR (hidden while full-screen World Map is active) */}
       {phase !== 'intro' && (
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-4 px-4 py-3">
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between gap-4 px-4 py-3">
         <div className="pointer-events-auto flex items-center gap-3 shrink-0">
           <button
             type="button"
@@ -1327,6 +1464,15 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {phase === 'playing' && tutorialStep === 'none' && (
+            <button
+              type="button"
+              onClick={handleOpenTutorial}
+              className="px-3 py-2 rounded-lg bg-slate-950/85 hover:bg-slate-900 border border-amber-400/35 text-xs font-semibold text-amber-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hướng dẫn
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1347,16 +1493,72 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
       </header>
       )}
 
-      {/* SUBTLE BOTTOM GUIDANCE BAR DURING PLAY */}
-      {phase === 'playing' && (
+      {/* DIRECT IN-GAME SPOTLIGHT TUTORIAL */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialLayout && (
+        <InGameSpotlightTutorial
+          spotlights={tutorialLayout.spotlights}
+          guideArrow={tutorialLayout.guideArrow}
+          avoidZones={[
+            {
+              x: tutorialLayout.vw * 0.5,
+              y: tutorialLayout.vh * 0.56,
+              r: Math.round(tutorialLayout.vh * 0.22),
+            },
+          ]}
+          preferredDock="top"
+          viewportWidth={tutorialLayout.vw}
+          viewportHeight={tutorialLayout.vh}
+          gesture={
+            tutorialStep === 'hover'
+              ? 'move'
+              : tutorialStep === 'release'
+              ? 'left_release'
+              : 'left_hold_drag'
+          }
+          title={
+            tutorialStep === 'hover'
+              ? 'Di chuyển chuột vào Hiệp Sĩ'
+              : tutorialStep === 'grab'
+              ? 'Nhấn GIỮ chuột trái vào đây!'
+              : tutorialStep === 'drag'
+              ? 'Giữ chuột kéo dọc cầu đá tới Đích'
+              : 'Tới Đích rồi — Thả chuột trái!'
+          }
+          subtitle={
+            tutorialStep === 'hover'
+              ? 'Đưa con trỏ lên nhân vật Hiệp Sĩ trong vòng sáng'
+              : tutorialStep === 'grab'
+              ? 'Đè giữ nút chuột trái, đừng vội thả tay'
+              : tutorialStep === 'drag'
+              ? 'Đi giữa mặt cầu đá và ăn các ngôi sao vàng'
+              : 'Nhả nút chuột trái ra để hoàn thành màn chơi'
+          }
+          stepIndex={
+            tutorialStep === 'hover'
+              ? 1
+              : tutorialStep === 'grab'
+              ? 2
+              : tutorialStep === 'drag'
+              ? 3
+              : 4
+          }
+          totalSteps={4}
+          accent={tutorialStep === 'release' ? 'emerald' : 'amber'}
+          dimBackground={tutorialStep === 'hover' || tutorialStep === 'grab'}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {/* HIGH-CONTRAST DARK BOTTOM GUIDANCE / NOTICE BAR DURING PLAY */}
+      {phase === 'playing' && tutorialStep === 'none' && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[92vw]">
           <div
-            className={`px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold text-center whitespace-nowrap transition-colors shadow-lg ${
+            className={`px-4 py-2 rounded-xl border-2 text-xs sm:text-sm font-extrabold text-center whitespace-nowrap transition-colors shadow-[0_10px_28px_rgba(0,0,0,0.75)] ring-1 ring-white/15 ${
               hud.noticeText
-                ? 'bg-rose-950/90 border-rose-400/50 text-rose-200'
+                ? 'bg-rose-700 border-rose-300 text-white'
                 : hud.overGoal
-                ? 'bg-emerald-950/92 border-emerald-400/60 text-emerald-200'
-                : 'bg-slate-950/82 border-white/15 text-slate-200'
+                ? 'bg-emerald-700 border-emerald-300 text-white'
+                : 'bg-[#0b1120] border-amber-400 text-white'
             }`}
           >
             {hud.noticeText

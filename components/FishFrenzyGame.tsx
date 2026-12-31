@@ -27,6 +27,12 @@ import {
 } from '../utils/fishFrenzy3DModels';
 import { fishFrenzyAudio } from '../utils/fishFrenzyAudio';
 import FishFrenzyMap from './FishFrenzyMap';
+import {
+  InGameSpotlightTutorial,
+  TutorialCompleteToast,
+} from './MouseStageTutorial';
+
+type FishTutorialStep = 'none' | 'move_eat' | 'dash_left' | 'dodge_right';
 
 interface FishFrenzyGameProps {
   onExit: () => void;
@@ -123,7 +129,37 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   const [muted, setMuted] = useState(false);
   const [marks, setMarks] = useState<FloatingMark[]>([]);
   const [warnings, setWarnings] = useState<EdgeWarning[]>([]);
+  const [tutorialStep, setTutorialStep] = useState<FishTutorialStep>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    heroX: number;
+    heroY: number;
+    heroR: number;
+    preyX: number;
+    preyY: number;
+    preyR: number;
+    hasPrey: boolean;
+    vw: number;
+    vh: number;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+  const seenTutorialsRef = useRef<Set<number>>(new Set());
+  const toastTimeoutRef = useRef<number | null>(null);
   const markIdRef = useRef(0);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = window.setTimeout(() => {
+      setTutorialToast(null);
+      toastTimeoutRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   const [hud, setHud] = useState<HudSnapshot>({
     playMode: 'endless',
@@ -178,14 +214,18 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
     playHalfW: 12.2,
     playHalfH: 6.6,
     lastWarningSync: 0,
+    tutorialStep: 'none' as FishTutorialStep,
+    tutorialFishId: -1,
   });
 
   const engineHooksRef = useRef<{
-    startRun: (mode: PlayMode, stageId: number) => void;
+    startRun: (mode: PlayMode, stageId: number, guided?: boolean) => void;
+    startGuidedTutorial: () => void;
     applyBiome: (biome: ReefBiomeId) => void;
     clearNpcFish: () => void;
   }>({
     startRun: () => {},
+    startGuidedTutorial: () => {},
     applyBiome: () => {},
     clearNpcFish: () => {},
   });
@@ -243,10 +283,15 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   }, []);
 
   const handleStartEndless = useCallback(() => {
-    engineHooksRef.current.startRun('endless', 1);
+    const shouldGuide = !seenTutorialsRef.current.has(0);
+    engineHooksRef.current.startRun('endless', 1, shouldGuide);
   }, []);
 
   const handleOpenMap = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialFishId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     simRef.current.phase = 'map';
     engineHooksRef.current.clearNpcFish();
     setWarnings([]);
@@ -261,10 +306,30 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
 
   const handleStartStage = useCallback((stageId: number) => {
     setSelectedStageId(stageId);
-    engineHooksRef.current.startRun('stages', stageId);
+    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId);
+    engineHooksRef.current.startRun('stages', stageId, shouldGuide);
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    const s = simRef.current;
+    seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageSpec.id);
+    s.tutorialStep = 'none';
+    s.tutorialFishId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (simRef.current.phase === 'playing') {
+      engineHooksRef.current.startGuidedTutorial();
+    }
   }, []);
 
   const handleBackToIntro = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialFishId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     simRef.current.phase = 'intro';
     engineHooksRef.current.clearNpcFish();
     engineHooksRef.current.applyBiome('sunlit_reef');
@@ -273,6 +338,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   }, []);
 
   const handleResetProgress = useCallback(() => {
+    seenTutorialsRef.current.clear();
     const cur = progressRef.current;
     const updated: FishFrenzyProgress = {
       ...cur,
@@ -302,6 +368,10 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   const handleFinishEndless = useCallback(() => {
     const s = simRef.current;
     if (s.playMode !== 'endless') return;
+    s.tutorialStep = 'none';
+    s.tutorialFishId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
     s.phase = 'endless_summary';
     engineHooksRef.current.clearNpcFish();
     setWarnings([]);
@@ -734,6 +804,50 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       }
     };
 
+    const spawnTutorialPrey = () => {
+      const s = simRef.current;
+      const spec = FISH_SPECIES[1];
+      const rig = buildArticulatedFish(fishAssets, { isHero: false, tier: 1 });
+      rig.root.scale.setScalar(spec.bodyScale * 1.15);
+      const fx =
+        s.heroX >= 0
+          ? Math.max(-(s.playHalfW - 3.2), s.heroX - 4.4)
+          : Math.min(s.playHalfW - 3.2, s.heroX + 4.4);
+      const fy = THREE.MathUtils.clamp(s.heroY + 0.45, -2.4, 2.4);
+      const dir: 1 | -1 = fx >= s.heroX ? -1 : 1;
+      const facingYaw = dir === 1 ? 0 : Math.PI;
+      rig.root.position.set(fx, fy, 0);
+      rig.modelGroup.rotation.y = facingYaw;
+      scene.add(rig.root);
+
+      const id = s.nextFishId++;
+      npcFishList.push({
+        id,
+        tier: 1,
+        rig,
+        x: fx,
+        y: fy,
+        vx: 0,
+        vy: 0,
+        dir,
+        baseSpeed: 0,
+        baseScale: spec.bodyScale * 1.15,
+        wavePhase: 0,
+        waveAmp: 0.28,
+        waveFreq: 1.8,
+        facingYaw,
+        mouthOpen: 0,
+        chompTimer: 0,
+        gulpTimer: 0,
+        beingSwallowed: false,
+        swallowProgress: 0,
+        swallowStartX: fx,
+        swallowStartY: fy,
+        alive: true,
+      });
+      s.tutorialFishId = id;
+    };
+
     // Populate ambient reef fish for lively intro backdrop (showcasing diverse species!)
     const seedBackdropFish = () => {
       clearNpcFish();
@@ -814,7 +928,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       setPhase('shattering');
     };
 
-    const startRun = (mode: PlayMode, stageId: number) => {
+    const startRun = (mode: PlayMode, stageId: number, guided = false) => {
       const s = simRef.current;
       clearNpcFish();
       setWarnings([]);
@@ -849,6 +963,8 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       s.shatterTimer = 0;
       s.killerPredatorId = -1;
       s.heroSwallowProgress = 0;
+      s.tutorialStep = 'none';
+      s.tutorialFishId = -1;
       s.phase = 'playing';
 
       heroFish.root.visible = true;
@@ -871,12 +987,34 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
         }
       }
 
+      if (guided) {
+        spawnTutorialPrey();
+        s.tutorialStep = 'move_eat';
+        setTutorialStep('move_eat');
+        setTutorialSpot(null);
+      } else {
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
+
       syncHud();
       setPhase('playing');
     };
 
+    const startGuidedTutorial = () => {
+      const s = simRef.current;
+      if (s.phase !== 'playing') return;
+      s.dashCd = 0;
+      s.dodgeCd = 0;
+      spawnTutorialPrey();
+      s.tutorialStep = 'move_eat';
+      setTutorialStep('move_eat');
+      setTutorialSpot(null);
+    };
+
     engineHooksRef.current = {
       startRun,
+      startGuidedTutorial,
       applyBiome,
       clearNpcFish,
     };
@@ -921,6 +1059,11 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
           s.heroVy = dirY * 19.5;
           fishFrenzyAudio.playDash();
           spawnBurst(s.heroX - dirX * 0.6, s.heroY - dirY * 0.4, 0x7dd3fc, 8, 0.8, true);
+          if (s.tutorialStep === 'dash_left') {
+            s.dodgeCd = 0;
+            s.tutorialStep = 'dodge_right';
+            setTutorialStep('dodge_right');
+          }
           syncHud();
         }
       } else if (e.button === 2) {
@@ -955,6 +1098,14 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
           fishFrenzyAudio.playDodge();
           spawnWaterRing(s.heroX, s.heroY, 0x38bdf8, 2.3);
           spawnBurst(s.heroX, s.heroY, 0xbae6fd, 10, 0.95, true);
+          if (s.tutorialStep === 'dodge_right') {
+            seenTutorialsRef.current.add(s.playMode === 'endless' ? 0 : s.stageSpec.id);
+            s.tutorialStep = 'none';
+            s.tutorialFishId = -1;
+            setTutorialStep('none');
+            setTutorialSpot(null);
+            showTutorialToast('Tuyệt vời! Ăn cá nhỏ và tránh cá lớn nhé!');
+          }
           syncHud();
         }
       }
@@ -968,9 +1119,14 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
     domEl.addEventListener('pointerdown', onPointerDown);
     domEl.addEventListener('contextmenu', onContextMenu);
 
+    let lastW = Math.max(container.clientWidth, 320);
+    let lastH = Math.max(container.clientHeight, 240);
+
     const handleResize = () => {
       const w = Math.max(container.clientWidth, 320);
       const h = Math.max(container.clientHeight, 240);
+      lastW = w;
+      lastH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -988,6 +1144,8 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
     let frameId = 0;
     let prevTime = performance.now();
     let elapsed = 0;
+    let lastSpotEmit = 0;
+    let lastSpotSig = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1162,7 +1320,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
         s.heroMouthOpen = THREE.MathUtils.damp(s.heroMouthOpen, desiredMouthOpen, jawSpeed, dt);
         heroFish.setMouthOpen(s.heroMouthOpen);
 
-        // 2. Spawn Ocean Ecosystem Fish
+        // 2. Spawn Ocean Ecosystem Fish (pause predator spawning while live tutorial is active)
         const maxFish =
           s.playMode === 'endless'
             ? Math.min(20, 13 + s.tier)
@@ -1172,7 +1330,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
             ? Math.max(0.62, 0.92 - (s.tier - 1) * 0.05)
             : s.stageSpec.spawnInterval;
 
-        if (npcFishList.length < maxFish) {
+        if (s.tutorialStep === 'none' && npcFishList.length < maxFish) {
           s.spawnTimer -= dt;
           if (s.spawnTimer <= 0) {
             spawnFishGroup();
@@ -1392,11 +1550,19 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
                 break;
               }
 
+              // Live tutorial Step 1 -> Step 2 once player swims to eat any small fish!
+              if (s.tutorialStep === 'move_eat') {
+                s.tutorialFishId = -1;
+                s.dashCd = 0;
+                s.tutorialStep = 'dash_left';
+                setTutorialStep('dash_left');
+              }
+
               syncHud();
               continue;
             }
-          } else if (s.dodgeTimer <= 0) {
-            // 1-Life Predator Danger Check!
+          } else if (s.dodgeTimer <= 0 && s.tutorialStep === 'none') {
+            // 1-Life Predator Danger Check! (Safe while live guided tutorial is active)
             const dangerRange = (heroRadius + fishRadius) * 0.68;
             if (distToHero < dangerRange) {
               triggerPredatorGameOver(f);
@@ -1539,6 +1705,69 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       );
       _tmpVec.set(camFollowX * 0.55, camFollowY * 0.5, 0);
       camera.lookAt(_tmpVec);
+      camera.updateMatrixWorld();
+
+      // Project Hero Fish & Tutorial Prey Fish to screen coords for live spotlight coaching
+      if (s.phase === 'playing' && s.tutorialStep !== 'none' && lastW > 0 && lastH > 0) {
+        if (now - lastSpotEmit >= 32) {
+          lastSpotEmit = now;
+          _projVec.set(s.heroX, s.heroY, 0).project(camera);
+          const hx = Math.round(
+            THREE.MathUtils.clamp(((_projVec.x + 1) * 0.5) * lastW, 74, lastW - 74)
+          );
+          const hy = Math.round(
+            THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 100, lastH - 84)
+          );
+          const hr = Math.round(THREE.MathUtils.clamp(lastH * 0.135, 66, 100));
+
+          let px = hx;
+          let py = hy;
+          let pr = 64;
+          let hasPrey = false;
+
+          if (s.tutorialStep === 'move_eat') {
+            let prey = npcFishList.find((fn) => fn.alive && fn.id === s.tutorialFishId);
+            if (!prey) {
+              prey = npcFishList.find((fn) => fn.alive && fn.tier <= s.tier);
+              if (prey) s.tutorialFishId = prey.id;
+            }
+            if (!prey) {
+              spawnTutorialPrey();
+              prey = npcFishList.find((fn) => fn.alive && fn.id === s.tutorialFishId);
+            }
+            if (prey) {
+              _projVec.set(prey.x, prey.y, 0).project(camera);
+              px = Math.round(
+                THREE.MathUtils.clamp(((_projVec.x + 1) * 0.5) * lastW, 74, lastW - 74)
+              );
+              py = Math.round(
+                THREE.MathUtils.clamp(((1 - _projVec.y) * 0.5) * lastH, 100, lastH - 84)
+              );
+              pr = Math.round(THREE.MathUtils.clamp(lastH * 0.12, 58, 86));
+              hasPrey = true;
+            }
+          }
+
+          const sig = `${hx},${hy},${hr},${px},${py},${pr},${hasPrey},${lastW},${lastH},${s.tutorialStep}`;
+          if (sig !== lastSpotSig) {
+            lastSpotSig = sig;
+            setTutorialSpot({
+              heroX: hx,
+              heroY: hy,
+              heroR: hr,
+              preyX: px,
+              preyY: py,
+              preyR: pr,
+              hasPrey,
+              vw: lastW,
+              vh: lastH,
+            });
+          }
+        }
+      } else if (lastSpotSig !== '') {
+        lastSpotSig = '';
+        setTutorialSpot(null);
+      }
 
       renderer.render(scene, camera);
 
@@ -1584,7 +1813,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       envRT.dispose();
       renderer.dispose();
     };
-  }, [syncHud, pushMark]);
+  }, [syncHud, pushMark, showTutorialToast]);
 
   const hasNextStage = hud.stageId < FISH_STAGES.length;
 
@@ -1634,7 +1863,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
       )}
 
       {/* MINIMAL ICONIC TOP HUD BAR */}
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-3 px-4 py-3">
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between gap-3 px-4 py-3">
         <div className="pointer-events-auto flex items-center shrink-0">
           <button
             type="button"
@@ -1687,6 +1916,15 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {phase === 'playing' && tutorialStep === 'none' && (
+            <button
+              type="button"
+              onClick={handleOpenTutorial}
+              className="px-3 h-9 rounded-lg bg-[#041829]/88 hover:bg-[#07263f] border border-teal-400/35 text-xs font-semibold text-teal-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hướng dẫn
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1739,6 +1977,74 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
           )}
         </div>
       </header>
+
+      {/* DIRECT IN-GAME SPOTLIGHT TUTORIAL (Move to eat prey -> Left-Click Dash -> Right-Click Dodge) */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <InGameSpotlightTutorial
+          spotlights={
+            tutorialStep === 'move_eat' && tutorialSpot.hasPrey
+              ? [
+                  { x: tutorialSpot.preyX, y: tutorialSpot.preyY, r: tutorialSpot.preyR },
+                  {
+                    x: tutorialSpot.heroX,
+                    y: tutorialSpot.heroY,
+                    r: tutorialSpot.heroR,
+                    color: '#38bdf8',
+                  },
+                ]
+              : [{ x: tutorialSpot.heroX, y: tutorialSpot.heroY, r: tutorialSpot.heroR }]
+          }
+          guideArrow={
+            tutorialStep === 'move_eat' && tutorialSpot.hasPrey
+              ? {
+                  fromX: tutorialSpot.heroX,
+                  fromY: tutorialSpot.heroY,
+                  toX: tutorialSpot.preyX,
+                  toY: tutorialSpot.preyY,
+                }
+              : undefined
+          }
+          avoidZones={[
+            {
+              x: tutorialSpot.vw * 0.5,
+              y: tutorialSpot.vh * 0.93,
+              r: 68,
+            },
+          ]}
+          preferredDock="top"
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          gesture={
+            tutorialStep === 'move_eat'
+              ? 'move'
+              : tutorialStep === 'dash_left'
+              ? 'left_click'
+              : 'right_click'
+          }
+          title={
+            tutorialStep === 'move_eat'
+              ? 'Di chuyển chuột tới cá nhỏ'
+              : tutorialStep === 'dash_left'
+              ? 'Nhấn chuột trái để Lao Đớp!'
+              : 'Nhấn chuột phải để Lướt Né!'
+          }
+          subtitle={
+            tutorialStep === 'move_eat'
+              ? 'Dẫn chú cá của bạn bơi tới ăn con cá nhỏ trong vòng sáng'
+              : tutorialStep === 'dash_left'
+              ? 'Bấm nút chuột trái nhấp nháy để tăng tốc lao về phía con trỏ'
+              : 'Bấm nút chuột phải nhấp nháy để xoay mình lướt né cá lớn'
+          }
+          stepIndex={
+            tutorialStep === 'move_eat' ? 1 : tutorialStep === 'dash_left' ? 2 : 3
+          }
+          totalSteps={3}
+          accent={tutorialStep === 'dodge_right' ? 'cyan' : 'teal'}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TutorialCompleteToast message={tutorialToast} accent="teal" />}
 
       {/* FLOATING SCORE / LEVEL-UP MARKS */}
       {phase === 'playing' && marks.length > 0 && (

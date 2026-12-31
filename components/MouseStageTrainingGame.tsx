@@ -20,6 +20,12 @@ import {
 import { crossbowAudio } from '../utils/crossbowAudio';
 import { CrossbowMode, CrossbowModeSwitcher } from './CrossbowModeBar';
 import ResetProgressButton from './ResetProgressButton';
+import {
+  InGameSpotlightTutorial,
+  TutorialCompleteToast,
+} from './MouseStageTutorial';
+
+type CrossbowTutorialStep = 'none' | 'hover' | 'click';
 
 interface MouseStageTrainingGameProps {
   onExit: () => void;
@@ -480,6 +486,18 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
   const [muted, setMuted] = useState(false);
   const [webglError, setWebglError] = useState(false);
   const [callouts, setCallouts] = useState<FloatingCallout[]>([]);
+  const [tutorialStep, setTutorialStep] = useState<CrossbowTutorialStep>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    vw: number;
+    vh: number;
+    isBalloon: boolean;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+  const seenTutorialsRef = useRef<Set<number>>(new Set());
+  const toastTimeoutRef = useRef<number>(0);
   const [hud, setHud] = useState<HudSnapshot>({
     stage: 1,
     stageTitle: CRAFTED_STAGES[0].title,
@@ -520,8 +538,11 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
     hoveringAny: false,
     crosshairPulse: 0,
     spawnTimer: 0,
-    startStageFn: null as ((stageNumber: number) => void) | null,
+    tutorialStep: 'none' as CrossbowTutorialStep,
+    tutorialEntityId: -1,
+    startStageFn: null as ((stageNumber: number, withTutorial: boolean) => void) | null,
     previewStageFn: null as ((stageNumber: number) => void) | null,
+    startLiveTutorialFn: null as (() => void) | null,
   });
 
   const pushCallout = useCallback(
@@ -570,11 +591,33 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
     simRef.current.previewStageFn?.(stageNumber);
   }, []);
 
+  const showTutorialToast = useCallback((msg: string) => {
+    window.clearTimeout(toastTimeoutRef.current);
+    setTutorialToast(msg);
+    toastTimeoutRef.current = window.setTimeout(() => setTutorialToast(null), 1800);
+  }, []);
+
   const handleStartStage = useCallback((stageNumber: number) => {
     setSelectedStartStage(stageNumber);
+    setTutorialToast(null);
+    const shouldGuide = stageNumber <= 3 && !seenTutorialsRef.current.has(stageNumber);
     simRef.current.phase = 'playing';
     setPhase('playing');
-    simRef.current.startStageFn?.(stageNumber);
+    simRef.current.startStageFn?.(stageNumber, shouldGuide);
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    seenTutorialsRef.current.add(simRef.current.stageNum);
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialEntityId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (simRef.current.phase === 'playing') {
+      simRef.current.startLiveTutorialFn?.();
+    }
   }, []);
 
   const handleTogglePause = useCallback(() => {
@@ -589,6 +632,11 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
   }, []);
 
   const handleBackToIntro = useCallback(() => {
+    simRef.current.tutorialStep = 'none';
+    simRef.current.tutorialEntityId = -1;
+    setTutorialStep('none');
+    setTutorialSpot(null);
+    setTutorialToast(null);
     simRef.current.phase = 'intro';
     setPhase('intro');
     simRef.current.previewStageFn?.(selectedStartStage);
@@ -596,6 +644,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
 
   const handleResetProgress = useCallback(() => {
     const fresh: SavedProgress = { completedStages: [], stageBestScores: {} };
+    seenTutorialsRef.current.clear();
     simRef.current.progress = fresh;
     saveProgress(fresh);
     setProgress(fresh);
@@ -1135,7 +1184,44 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
     };
     spawnShowcaseForStage(1);
 
-    simRef.current.startStageFn = (stageNumber: number) => {
+    const startLiveTutorialOnExisting = () => {
+      const s = simRef.current;
+      const activeTarget = stageTargets.find((t) => t.state === 'active' || t.state === 'rising');
+      const activeBubble = stageBubbles.find((b) => !b.popped);
+      const chosen = activeTarget ?? activeBubble;
+      if (chosen) {
+        if (chosen.kind === 'target') {
+          chosen.hingeAngle = 0;
+          chosen.parts.hingeGroup.rotation.x = 0;
+          chosen.state = 'active';
+          chosen.age = 0;
+        } else {
+          chosen.y = Math.max(3.1, Math.min(4.2, chosen.y));
+          chosen.group.position.y = chosen.y;
+        }
+        s.tutorialEntityId = chosen.id;
+        s.tutorialStep = 'hover';
+        setTutorialStep('hover');
+      } else {
+        const spec = getStageSpec(s.stageNum);
+        spawnForStage(spec, spec.mode === 'bubbles' ? 3.5 : undefined);
+        const spawned = stageTargets[stageTargets.length - 1] ?? stageBubbles[stageBubbles.length - 1];
+        if (spawned) {
+          if (spawned.kind === 'target') {
+            spawned.hingeAngle = 0;
+            spawned.parts.hingeGroup.rotation.x = 0;
+            spawned.state = 'active';
+          }
+          s.tutorialEntityId = spawned.id;
+          s.tutorialStep = 'hover';
+          setTutorialStep('hover');
+        }
+      }
+    };
+
+    simRef.current.startLiveTutorialFn = startLiveTutorialOnExisting;
+
+    simRef.current.startStageFn = (stageNumber: number, withTutorial: boolean) => {
       syncViewportSize(true);
       const spec = getStageSpec(stageNumber);
       const s = simRef.current;
@@ -1156,18 +1242,52 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
       s.recoilZ = 0;
       s.recoilPitch = 0;
       s.spawnTimer = 0;
+      s.tutorialStep = 'none';
+      s.tutorialEntityId = -1;
 
       clearEntities();
       applySceneTheme(spec.sceneTheme);
       configureBarrierForMode(spec.mode);
 
-      const initialSpawn = Math.min(2, spec.maxSimultaneous, spec.goalHits);
-      for (let i = 0; i < initialSpawn; i++) {
-        const peekY =
-          spec.mode === 'bubbles'
-            ? balloonBarrier.topY + (i === 0 ? 0.35 : -0.75)
-            : undefined;
-        spawnForStage(spec, peekY);
+      if (withTutorial) {
+        if (spec.mode === 'bubbles') {
+          spawnStageBubble(spec, 3.6);
+          const b0 = stageBubbles[0];
+          if (b0) {
+            b0.baseX = 0;
+            b0.z = -14.2;
+            b0.y = 3.6;
+            b0.group.position.set(0, 3.6, -14.2);
+            s.tutorialEntityId = b0.id;
+          }
+        } else {
+          spawnStageTarget(spec, true);
+          const t0 = stageTargets[0];
+          if (t0) {
+            t0.baseX = 0;
+            t0.z = -13.6;
+            t0.parts.root.position.set(0, 0, -13.6);
+            t0.parts.root.rotation.y = 0;
+            t0.hingeAngle = 0;
+            t0.parts.hingeGroup.rotation.x = 0;
+            t0.state = 'active';
+            s.tutorialEntityId = t0.id;
+          }
+        }
+        s.tutorialStep = 'hover';
+        setTutorialStep('hover');
+        setTutorialSpot(null);
+      } else {
+        setTutorialStep('none');
+        setTutorialSpot(null);
+        const initialSpawn = Math.min(2, spec.maxSimultaneous, spec.goalHits);
+        for (let i = 0; i < initialSpawn; i++) {
+          const peekY =
+            spec.mode === 'bubbles'
+              ? balloonBarrier.topY + (i === 0 ? 0.35 : -0.75)
+              : undefined;
+          spawnForStage(spec, peekY);
+        }
       }
       s.spawnTimer = spec.spawnInterval * 0.6;
       syncHudFromSim();
@@ -1266,6 +1386,17 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         }
         for (const t of stageTargets) t.hovered = t === hoveredEnt;
         for (const b of stageBubbles) b.hovered = b === hoveredEnt;
+
+        if (s.tutorialStep !== 'none') {
+          const isHoveringGoal = hoveredEnt !== null;
+          if (s.tutorialStep === 'hover' && isHoveringGoal) {
+            s.tutorialStep = 'click';
+            setTutorialStep('click');
+          } else if (s.tutorialStep === 'click' && !isHoveringGoal) {
+            s.tutorialStep = 'hover';
+            setTutorialStep('hover');
+          }
+        }
         if (hoveredEnt) return;
       }
 
@@ -1413,6 +1544,15 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
 
         syncHudFromSim();
 
+        if (s.tutorialStep !== 'none') {
+          seenTutorialsRef.current.add(s.stageNum);
+          s.tutorialStep = 'none';
+          s.tutorialEntityId = -1;
+          setTutorialStep('none');
+          setTutorialSpot(null);
+          showTutorialToast('Chuẩn xác! Tiếp tục bắn các mục tiêu còn lại!');
+        }
+
         // Mark stage clear pending once final target is hit — wait until the field is 100% cleared!
         if (s.stageHits >= spec.goalHits) {
           s.stageClearPending = true;
@@ -1450,12 +1590,14 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         endPos = missPoint;
         s.aimWorld.copy(missPoint);
 
-        s.stageMisses += 1;
-        s.combo = 0;
-        s.stageScore = Math.max(0, s.stageScore - MISS_PENALTY);
-        s.totalScore = Math.max(0, s.totalScore - MISS_PENALTY);
-        pushCallout(clickX, clickY, `-${MISS_PENALTY}`, '#fb7185', false, 'TRƯỢT!');
-        syncHudFromSim();
+        if (s.tutorialStep === 'none') {
+          s.stageMisses += 1;
+          s.combo = 0;
+          s.stageScore = Math.max(0, s.stageScore - MISS_PENALTY);
+          s.totalScore = Math.max(0, s.totalScore - MISS_PENALTY);
+          pushCallout(clickX, clickY, `-${MISS_PENALTY}`, '#fb7185', false, 'TRƯỢT!');
+          syncHudFromSim();
+        }
       }
 
       // Spawn fast 3D flying bolt oriented forward along -Z
@@ -1514,6 +1656,10 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
     let frameId = 0;
     let lastTime = performance.now();
     let hudTickAccum = 0;
+    let tutSyncAccum = 0;
+    let lastSpotX = -999;
+    let lastSpotY = -999;
+    let lastSpotR = -999;
 
     function afterDraw(cb: () => void) {
       if (disposed) return;
@@ -1613,7 +1759,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
               completeCurrentStage();
             }
           }
-        } else {
+        } else if (s.tutorialStep === 'none') {
           s.timeLeft -= dt;
 
           const ceilSec = Math.ceil(s.timeLeft);
@@ -1655,6 +1801,59 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
               syncHudFromSim();
             }
           }
+        } else {
+          // Live spotlight tutorial active: project the focused 3D target/balloon to screen coords
+          tutSyncAccum += dt;
+          if (tutSyncAccum >= 0.032 || lastSpotX < -500) {
+            tutSyncAccum = 0;
+            const tEnt =
+              stageTargets.find(
+                (t) => t.id === s.tutorialEntityId && (t.state === 'active' || t.state === 'rising')
+              ) ?? stageTargets.find((t) => t.state === 'active' || t.state === 'rising');
+            const bEnt =
+              !tEnt
+                ? stageBubbles.find((b) => b.id === s.tutorialEntityId && !b.popped) ??
+                  stageBubbles.find((b) => !b.popped)
+                : undefined;
+
+            const focused = tEnt ?? bEnt;
+            if (focused) {
+              s.tutorialEntityId = focused.id;
+              if (focused.kind === 'target') {
+                focused.parts.hitDisc.getWorldPosition(_vecA);
+              } else {
+                _vecA.copy(focused.group.position);
+              }
+              _vecB.copy(_vecA);
+              _vecB.x += focused.radius * 1.18;
+
+              _vecA.project(camera);
+              _vecB.project(camera);
+
+              const cx = THREE.MathUtils.clamp(((_vecA.x + 1) * 0.5) * lastW, 60, lastW - 60);
+              const cy = THREE.MathUtils.clamp(((1 - _vecA.y) * 0.5) * lastH, 86, lastH - 60);
+              const edgeX = ((_vecB.x + 1) * 0.5) * lastW;
+              const cr = THREE.MathUtils.clamp(Math.abs(edgeX - cx) + 22, 62, 138);
+
+              if (
+                Math.abs(cx - lastSpotX) > 1.5 ||
+                Math.abs(cy - lastSpotY) > 1.5 ||
+                Math.abs(cr - lastSpotR) > 2
+              ) {
+                lastSpotX = cx;
+                lastSpotY = cy;
+                lastSpotR = cr;
+                setTutorialSpot({
+                  x: cx,
+                  y: cy,
+                  r: cr,
+                  vw: lastW,
+                  vh: lastH,
+                  isBalloon: focused.kind === 'bubble',
+                });
+              }
+            }
+          }
         }
       }
 
@@ -1673,17 +1872,19 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
 
           if (s.phase === 'playing') {
             if (t.state === 'rising' || t.state === 'active') {
-              t.age += dt;
+              if (s.tutorialStep === 'none') {
+                t.age += dt;
+              }
               const springF = (0 - t.hingeAngle) * 190;
               t.hingeVel = (t.hingeVel + springF * dt) * Math.exp(-13 * dt);
               t.hingeAngle += t.hingeVel * dt;
               t.parts.hingeGroup.rotation.x = t.hingeAngle;
               if (t.state === 'rising' && Math.abs(t.hingeAngle) < 0.08) t.state = 'active';
-              if (t.moveAmp > 0) {
+              if (t.moveAmp > 0 && s.tutorialStep === 'none') {
                 t.parts.root.position.x =
                   t.baseX + Math.sin(t.age * t.moveSpeed + t.movePhase) * t.moveAmp;
               }
-              if (t.age >= t.maxAge) t.state = 'dropping';
+              if (s.tutorialStep === 'none' && t.age >= t.maxAge) t.state = 'dropping';
             } else if (t.state === 'hit') {
               t.hitTimer += dt;
               const goalAngle = t.hitTimer < 0.14 ? 0.34 : 0.12;
@@ -1708,10 +1909,10 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         for (let i = stageBubbles.length - 1; i >= 0; i--) {
           const b = stageBubbles[i];
           b.age += dt;
-          if (s.phase === 'playing') {
+          if (s.phase === 'playing' && s.tutorialStep === 'none') {
             b.y += b.riseSpeed * dt;
           } else {
-            b.y = 3.55 + Math.sin(elapsedSec * 1.4) * 0.35;
+            b.y = 3.55 + Math.sin(elapsedSec * 1.4) * 0.28;
           }
           const swayAngle = b.age * b.swayFreq + b.swayPhase;
           const bx = b.baseX + Math.sin(swayAngle) * b.swayAmp;
@@ -1903,9 +2104,10 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
       strawTex.dispose();
       stdTargetTex.dispose();
       envRT.dispose();
+      window.clearTimeout(toastTimeoutRef.current);
       renderer.dispose();
     };
-  }, [pushCallout, syncHudFromSim]);
+  }, [pushCallout, syncHudFromSim, showTutorialToast]);
 
   const currentSpec = getStageSpec(hud.stage);
   const nextSpec = getStageSpec(hud.stage + 1);
@@ -1944,7 +2146,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         ref={crosshairRef}
         data-hover="0"
         style={{ opacity: 0, transform: 'translate3d(-100px, -100px, 0)' }}
-        className="pointer-events-none absolute top-0 left-0 z-30 -ml-6 -mt-6 w-12 h-12 flex items-center justify-center group"
+        className="pointer-events-none absolute top-0 left-0 z-40 -ml-6 -mt-6 w-12 h-12 flex items-center justify-center group"
       >
         <div className="w-10 h-10 relative flex items-center justify-center transition-transform duration-75">
           <svg
@@ -1994,7 +2196,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
       </div>
 
       {/* TOP HUD BAR */}
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-4 px-4 py-3">
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between gap-4 px-4 py-3">
         <div className="pointer-events-auto flex items-center gap-3 shrink-0">
           <button
             type="button"
@@ -2059,6 +2261,15 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         )}
 
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {phase === 'playing' && tutorialStep === 'none' && (
+            <button
+              type="button"
+              onClick={handleOpenTutorial}
+              className="px-3 py-2 rounded-lg bg-slate-950/85 hover:bg-slate-900 border border-emerald-400/35 text-xs font-semibold text-emerald-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hướng dẫn
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleMute}
@@ -2077,6 +2288,46 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
           )}
         </div>
       </header>
+
+      {/* DIRECT IN-GAME SPOTLIGHT TUTORIAL */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <InGameSpotlightTutorial
+          spotlights={[{ x: tutorialSpot.x, y: tutorialSpot.y, r: tutorialSpot.r }]}
+          avoidZones={[
+            {
+              x: tutorialSpot.vw * 0.5,
+              y: tutorialSpot.vh * 0.9,
+              r: Math.round(tutorialSpot.vh * 0.16),
+            },
+          ]}
+          preferredDock="top"
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          gesture={tutorialStep === 'hover' ? 'move' : 'left_click'}
+          title={
+            tutorialStep === 'hover'
+              ? tutorialSpot.isBalloon
+                ? 'Di chuyển chuột vào bóng bay'
+                : 'Di chuyển chuột vào đây'
+              : 'Nhấn chuột trái để bắn!'
+          }
+          subtitle={
+            tutorialStep === 'hover'
+              ? tutorialSpot.isBalloon
+                ? 'Đưa tâm ngắm lên quả bóng đang phát sáng'
+                : 'Đưa tâm ngắm vào giữa tấm bia trước mặt'
+              : 'Giữ tâm trong mục tiêu và bấm nút chuột trái'
+          }
+          stepIndex={tutorialStep === 'hover' ? 1 : 2}
+          totalSteps={2}
+          accent="emerald"
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {phase === 'playing' && tutorialToast && (
+        <TutorialCompleteToast message={tutorialToast} accent="emerald" />
+      )}
 
       {/* INTRO OVERLAY (UNIFIED NỎ XẠ THỦ + 3-MODE SWITCHER) */}
       {phase === 'intro' && (
