@@ -1,5 +1,25 @@
 import React from 'react';
 
+const SUPPRESS_MOUSE_TUTORIALS_KEY = 'go10ngon_suppress_mouse_tutorials_v1';
+
+export function isMouseTutorialsSuppressed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SUPPRESS_MOUSE_TUTORIALS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function suppressMouseTutorialsPermanently(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SUPPRESS_MOUSE_TUTORIALS_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export type SpotlightGesture =
   | 'move'
   | 'left_click'
@@ -749,14 +769,27 @@ export const InGameSpotlightTutorial: React.FC<InGameSpotlightProps> = ({
               >
                 Bước {stepIndex}/{totalSteps}
               </span>
-              <button
-                type="button"
-                onClick={onSkip}
-                onPointerDown={(e) => e.stopPropagation()}
-                className="pointer-events-auto text-[11px] font-bold text-slate-200 hover:text-white transition-colors cursor-pointer px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 leading-none"
-              >
-                Bỏ qua
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    suppressMouseTutorialsPermanently();
+                    onSkip();
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto text-[10px] font-bold text-slate-300 hover:text-white transition-colors cursor-pointer px-1.5 py-0.5 rounded border border-white/15 bg-white/5 hover:bg-white/15 leading-none whitespace-nowrap"
+                >
+                  Không nhắc lại
+                </button>
+                <button
+                  type="button"
+                  onClick={onSkip}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto text-[11px] font-bold text-slate-200 hover:text-white transition-colors cursor-pointer px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 leading-none whitespace-nowrap"
+                >
+                  Bỏ qua
+                </button>
+              </div>
             </div>
             <div className="text-[13px] sm:text-sm font-black text-white leading-tight truncate">
               {title}

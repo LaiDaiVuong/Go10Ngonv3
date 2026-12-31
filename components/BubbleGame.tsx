@@ -21,7 +21,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 interface BubbleGameProps {
@@ -515,8 +515,7 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
       setSettingsOpen(false);
       setLabels([]);
       lastTutSigRef.current = '';
-      resetTypingTutorial('bubble');
-      if (!hasSeenTypingTutorial('bubble')) {
+      if (initTypingTutorialForRun('bubble', activeDiff, ['golden'])) {
         tutStepRef.current = 'pop_normal';
         tutBubbleIdRef.current = null;
         setTutorialStep('pop_normal');

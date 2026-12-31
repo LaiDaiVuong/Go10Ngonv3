@@ -32,7 +32,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 type ZombieTutStep = 'none' | 'regular_ammo' | 'special_slot' | 'nuclear_slot';
@@ -1273,7 +1273,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       setPhase('playing');
       syncHud({ banner: null });
       clearTutPreview();
-      resetTypingTutorial('zombie');
+      initTypingTutorialForRun('zombie', activeDiff, ['special', 'nuclear']);
       setTutorialStep('none');
     },
     [clearTutPreview, measureTutorialLayout, setTutorialStep, syncHud]

@@ -33,6 +33,7 @@ import DualBladeMap from './DualBladeMap';
 import {
   InGameSpotlightTutorial,
   TutorialCompleteToast,
+  isMouseTutorialsSuppressed,
 } from './MouseStageTutorial';
 
 type DualTutorialStep = 'none' | 'approach_left' | 'slash_left' | 'approach_right' | 'slash_right';
@@ -249,7 +250,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
   }, []);
 
   const handleStartEndless = useCallback(() => {
-    const shouldGuide = !seenTutorialsRef.current.has(0);
+    const shouldGuide = !seenTutorialsRef.current.has(0) && !isMouseTutorialsSuppressed();
     engineHooksRef.current.startRun('endless', 1, shouldGuide);
   }, []);
 
@@ -271,7 +272,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
 
   const handleStartStage = useCallback((stageId: number) => {
     setSelectedStageId(stageId);
-    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId);
+    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId) && !isMouseTutorialsSuppressed();
     engineHooksRef.current.startRun('stages', stageId, shouldGuide);
   }, []);
 

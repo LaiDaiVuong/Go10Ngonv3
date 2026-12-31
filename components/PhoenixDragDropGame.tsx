@@ -20,7 +20,7 @@ import {
 } from '../utils/dragDrop3DModels';
 import { dragDropAudio } from '../utils/dragDropAudio';
 import KnightJourneyMap from './KnightJourneyMap';
-import { InGameSpotlightTutorial, SpotlightHole } from './MouseStageTutorial';
+import { InGameSpotlightTutorial, SpotlightHole, isMouseTutorialsSuppressed } from './MouseStageTutorial';
 
 type KnightTutorialStep = 'none' | 'hover' | 'grab' | 'drag' | 'release';
 
@@ -209,7 +209,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
     simRef.current.phase = 'playing';
     setPhase('playing');
     simRef.current.loadStageFn?.(stageId, true);
-    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId)) {
+    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId) && !isMouseTutorialsSuppressed()) {
       simRef.current.tutorialStep = 'hover';
       setTutorialStep('hover');
       setTutorialLayout(null);

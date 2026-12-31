@@ -27,6 +27,7 @@ import OceanExplorationMap from './OceanExplorationMap';
 import {
   InGameSpotlightTutorial,
   TutorialCompleteToast,
+  isMouseTutorialsSuppressed,
 } from './MouseStageTutorial';
 
 type OceanTutorialStep = 'none' | 'scroll_up' | 'scroll_down';
@@ -380,7 +381,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     s.phase = 'playing';
     setPhase('playing');
     s.loadStageFn?.(stageId, true);
-    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId)) {
+    if (stageId <= 3 && !seenTutorialsRef.current.has(stageId) && !isMouseTutorialsSuppressed()) {
       s.tutorialStartY = 0;
       s.tutorialPeakY = 0;
       s.tutorialStep = 'scroll_up';
@@ -418,7 +419,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
       s.phase = 'playing';
       setPhase('playing');
       s.loadEndlessFn?.(zone);
-      if (!seenTutorialsRef.current.has(0)) {
+      if (!seenTutorialsRef.current.has(0) && !isMouseTutorialsSuppressed()) {
         s.tutorialStartY = 0;
         s.tutorialPeakY = 0;
         s.tutorialStep = 'scroll_up';

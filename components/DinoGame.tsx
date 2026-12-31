@@ -22,7 +22,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 interface DinoGameProps {
@@ -643,8 +643,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
       setSettingsOpen(false);
       setLabels([]);
       lastTutSigRef.current = '';
-      resetTypingTutorial('mech');
-      if (!hasSeenTypingTutorial('mech')) {
+      if (initTypingTutorialForRun('mech', activeDiff, ['boss'])) {
         tutStepRef.current = 'type_drone';
         setTutorialStep('type_drone');
         setTutorialSpot(null);

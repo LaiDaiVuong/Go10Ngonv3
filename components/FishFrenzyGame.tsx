@@ -30,6 +30,7 @@ import FishFrenzyMap from './FishFrenzyMap';
 import {
   InGameSpotlightTutorial,
   TutorialCompleteToast,
+  isMouseTutorialsSuppressed,
 } from './MouseStageTutorial';
 
 type FishTutorialStep = 'none' | 'move_eat' | 'dash_left' | 'dodge_right';
@@ -283,7 +284,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   }, []);
 
   const handleStartEndless = useCallback(() => {
-    const shouldGuide = !seenTutorialsRef.current.has(0);
+    const shouldGuide = !seenTutorialsRef.current.has(0) && !isMouseTutorialsSuppressed();
     engineHooksRef.current.startRun('endless', 1, shouldGuide);
   }, []);
 
@@ -306,7 +307,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
 
   const handleStartStage = useCallback((stageId: number) => {
     setSelectedStageId(stageId);
-    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId);
+    const shouldGuide = stageId <= 3 && !seenTutorialsRef.current.has(stageId) && !isMouseTutorialsSuppressed();
     engineHooksRef.current.startRun('stages', stageId, shouldGuide);
   }, []);
 

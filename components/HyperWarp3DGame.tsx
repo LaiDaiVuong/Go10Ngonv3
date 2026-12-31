@@ -39,7 +39,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 interface HyperWarp3DGameProps {
@@ -1350,8 +1350,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     setIsNewRecord(false);
     setPhase('playing');
     spawnEnemy('asteroid');
-    resetTypingTutorial('hyperwarp');
-    if (!hasSeenTypingTutorial('hyperwarp')) {
+    if (initTypingTutorialForRun('hyperwarp', g.difficulty, ['nova'])) {
       g.tutStep = 'type_first';
       setTutorialStep('type_first');
       seedInitialTutorialSpot();

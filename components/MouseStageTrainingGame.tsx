@@ -23,6 +23,7 @@ import ResetProgressButton from './ResetProgressButton';
 import {
   InGameSpotlightTutorial,
   TutorialCompleteToast,
+  isMouseTutorialsSuppressed,
 } from './MouseStageTutorial';
 
 type CrossbowTutorialStep = 'none' | 'hover' | 'click';
@@ -600,7 +601,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
   const handleStartStage = useCallback((stageNumber: number) => {
     setSelectedStartStage(stageNumber);
     setTutorialToast(null);
-    const shouldGuide = stageNumber <= 3 && !seenTutorialsRef.current.has(stageNumber);
+    const shouldGuide = stageNumber <= 3 && !seenTutorialsRef.current.has(stageNumber) && !isMouseTutorialsSuppressed();
     simRef.current.phase = 'playing';
     setPhase('playing');
     simRef.current.startStageFn?.(stageNumber, shouldGuide);

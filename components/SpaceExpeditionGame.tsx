@@ -27,7 +27,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 type ExpeditionTutStep = 'none' | 'move_ship' | 'loot_word' | 'weapon_dock' | 'nuke_btn';
@@ -574,8 +574,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
     });
 
     setGameState('playing');
-    resetTypingTutorial('expedition');
-    if (!hasSeenTypingTutorial('expedition')) {
+    if (initTypingTutorialForRun('expedition', difficulty, ['loot'])) {
       lastTutSigRef.current = '';
       setTutorialStep('move_ship');
       window.requestAnimationFrame(measureTutorialLayout);

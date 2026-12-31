@@ -23,7 +23,7 @@ import {
   markTypingTutorialSeen,
   hasSeenTypingFeature,
   markTypingFeatureSeen,
-  resetTypingTutorial,
+  initTypingTutorialForRun,
 } from './TypingSpotlightTutorial';
 
 export interface SpaceShooterGameProps {
@@ -674,8 +674,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
       setSettingsOpen(false);
       setWordLabels([]);
       lastTutSigRef.current = '';
-      resetTypingTutorial('earth_defense');
-      if (!hasSeenTypingTutorial('earth_defense')) {
+      if (initTypingTutorialForRun('earth_defense', activeDiff, ['boss'])) {
         tutStepRef.current = 'type_ship';
         setTutorialStep('type_ship');
         setTutorialSpot(null);

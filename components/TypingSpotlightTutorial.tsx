@@ -8,11 +8,31 @@ export type TypingGameTutorialKey =
   | 'expedition'
   | 'zombie';
 
+const SUPPRESS_TYPING_TUTORIALS_KEY = 'go10ngon_suppress_typing_tutorials_v1';
+
 const sessionSeenTutorials = new Set<TypingGameTutorialKey>();
 const sessionSeenFeatures = new Set<string>();
 
+export function isTypingTutorialsSuppressed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SUPPRESS_TYPING_TUTORIALS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function suppressTypingTutorialsPermanently(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SUPPRESS_TYPING_TUTORIALS_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function hasSeenTypingTutorial(key: TypingGameTutorialKey): boolean {
-  return sessionSeenTutorials.has(key);
+  return isTypingTutorialsSuppressed() || sessionSeenTutorials.has(key);
 }
 
 export function markTypingTutorialSeen(key: TypingGameTutorialKey): void {
@@ -23,7 +43,7 @@ export function hasSeenTypingFeature(
   gameKey: TypingGameTutorialKey,
   featureKey: string
 ): boolean {
-  return sessionSeenFeatures.has(`${gameKey}_${featureKey}`);
+  return isTypingTutorialsSuppressed() || sessionSeenFeatures.has(`${gameKey}_${featureKey}`);
 }
 
 export function markTypingFeatureSeen(
@@ -41,6 +61,32 @@ export function resetTypingTutorial(key: TypingGameTutorialKey): void {
       sessionSeenFeatures.delete(entry);
     }
   });
+}
+
+/**
+ * Returns true when difficulty is Medium/Normal or higher (tutorials skipped by default).
+ * Tutorials auto-run only on easy tiers ('very_easy', 'super_easy', 'easy').
+ */
+export function shouldSkipTutorialForDifficulty(difficulty: string): boolean {
+  return difficulty !== 'very_easy' && difficulty !== 'super_easy' && difficulty !== 'easy';
+}
+
+/**
+ * Resets tutorial state for a new match and returns whether tutorials should auto-show.
+ * Skips auto-tutorials when permanently suppressed or on normal/medium+ difficulty.
+ */
+export function initTypingTutorialForRun(
+  key: TypingGameTutorialKey,
+  difficulty: string,
+  features: string[] = []
+): boolean {
+  resetTypingTutorial(key);
+  if (isTypingTutorialsSuppressed() || shouldSkipTutorialForDifficulty(difficulty)) {
+    sessionSeenTutorials.add(key);
+    features.forEach((f) => sessionSeenFeatures.add(`${key}_${f}`));
+    return false;
+  }
+  return true;
 }
 
 export type TypingTutorialAccent = 'cyan' | 'emerald' | 'amber' | 'rose' | 'violet' | 'sky';
@@ -641,13 +687,25 @@ export const TypingSpotlightTutorial: React.FC<TypingSpotlightTutorialProps> = (
               >
                 {badgeLabel ? badgeLabel : totalSteps > 1 ? `Bước ${stepIndex}/${totalSteps}` : 'Hướng dẫn'}
               </span>
-              <button
-                type="button"
-                onClick={onSkip}
-                className="pointer-events-auto text-[11px] font-bold text-slate-200 hover:text-white transition-colors cursor-pointer px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 leading-none whitespace-nowrap"
-              >
-                Bỏ qua
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    suppressTypingTutorialsPermanently();
+                    onSkip();
+                  }}
+                  className="pointer-events-auto text-[10px] font-bold text-slate-300 hover:text-white transition-colors cursor-pointer px-1.5 py-0.5 rounded border border-white/15 bg-white/5 hover:bg-white/15 leading-none whitespace-nowrap"
+                >
+                  Không nhắc lại
+                </button>
+                <button
+                  type="button"
+                  onClick={onSkip}
+                  className="pointer-events-auto text-[11px] font-bold text-slate-200 hover:text-white transition-colors cursor-pointer px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 leading-none whitespace-nowrap"
+                >
+                  Bỏ qua
+                </button>
+              </div>
             </div>
             <div className="text-[13px] sm:text-sm font-black text-white leading-tight truncate">
               {title}
