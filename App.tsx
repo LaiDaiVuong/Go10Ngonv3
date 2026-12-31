@@ -13,15 +13,21 @@ import BubbleGame from './components/BubbleGame';
 import DinoGame from './components/DinoGame';
 import SpaceExpeditionGame from './components/SpaceExpeditionGame';
 import ZombieDefenseGame from './components/ZombieDefenseGame';
+import MouseGameMenu, { MouseGameType } from './components/MouseGameMenu';
+import CrossbowMasterGame from './components/CrossbowMasterGame';
+import PhoenixDragDropGame from './components/PhoenixDragDropGame';
+import OceanDiverGame from './components/OceanDiverGame';
+import DualBladeGame from './components/DualBladeGame';
+import FishFrenzyGame from './components/FishFrenzyGame';
 import GuideModal from './components/GuideModal';
 import VietnamesePractice from './components/VietnamesePractice';
 import { InputMethod } from './utils/vietnameseTyping';
 
-type ViewMode = 'menu' | 'lessons' | 'game' | 'practice';
+type ViewMode = 'menu' | 'lessons' | 'game' | 'mouse_game' | 'practice';
 type GameType = 'rain' | 'shooter' | 'bubble' | 'dino' | 'expedition' | 'zombie' | null;
 
 const App: React.FC = () => {
-  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(null);
+  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(LESSONS[0]);
   const [mode, setMode] = useState<ViewMode>('menu');
   const [retryCount, setRetryCount] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -29,6 +35,7 @@ const App: React.FC = () => {
   
   // Game State
   const [selectedGame, setSelectedGame] = useState<GameType>(null);
+  const [selectedMouseGame, setSelectedMouseGame] = useState<MouseGameType | null>(null);
 
   // Success Modal State
   const [showSuccess, setShowSuccess] = useState(false);
@@ -83,181 +90,203 @@ const App: React.FC = () => {
   }, [showSuccess, currentLesson, lastStats]);
 
   const renderMainMenu = () => (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl mx-auto mt-24 px-6 pb-8">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto mt-24 px-6 pb-8">
       {/* Card 1: Study */}
       <button 
-        onClick={() => setMode('lessons')}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-blue-50 hover:to-white border-b-8 border-slate-200 hover:border-blue-400 rounded-[2rem] p-8 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
+        onClick={() => {
+          setMode('lessons');
+          if (!currentLesson) setCurrentLesson(LESSONS[0]);
+          setIsSidebarOpen(true);
+        }}
+        className="group relative bg-white hover:bg-gradient-to-br hover:from-blue-50 hover:to-white border-b-8 border-slate-200 hover:border-blue-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
       >
-        <div className="text-9xl mb-8 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎓</div>
-        <h2 className="text-3xl font-extrabold text-slate-800 group-hover:text-blue-600 mb-3">Luyện Gõ 10 Ngón</h2>
-        <p className="text-slate-500 font-medium text-lg">Học bài bản từng bước, từ dễ đến khó.</p>
+        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎓</div>
+        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-blue-600 mb-3">Luyện Gõ 10 Ngón</h2>
+        <p className="text-slate-500 font-medium text-base">Học bài bản từng bước, từ dễ đến khó.</p>
       </button>
 
-      {/* Card 2: Game */}
+      {/* Card 2: Typing Games */}
       <button 
         onClick={() => { setMode('game'); setSelectedGame(null); }}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-green-50 hover:to-white border-b-8 border-slate-200 hover:border-green-400 rounded-[2rem] p-8 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
+        className="group relative bg-white hover:bg-gradient-to-br hover:from-green-50 hover:to-white border-b-8 border-slate-200 hover:border-green-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
       >
-        <div className="text-9xl mb-8 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎮</div>
-        <h2 className="text-3xl font-extrabold text-slate-800 group-hover:text-green-600 mb-3">Trò Chơi</h2>
-        <p className="text-slate-500 font-medium text-lg">Vui chơi giải trí với các trò chơi luyện gõ.</p>
+        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎮</div>
+        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-green-600 mb-3">Trò Chơi Luyện Gõ Phím</h2>
+        <p className="text-slate-500 font-medium text-base">Vui chơi giải trí với các trò chơi luyện gõ phím.</p>
       </button>
 
-      {/* Card 3: Vietnamese Practice (Replaced AI) */}
+      {/* Card 3: Mouse Training Games */}
+      <button 
+        onClick={() => { setMode('mouse_game'); setSelectedMouseGame(null); }}
+        className="group relative bg-white hover:bg-gradient-to-br hover:from-amber-50 hover:to-white border-b-8 border-slate-200 hover:border-amber-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
+      >
+        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎯</div>
+        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-amber-600 mb-3">Trò Chơi Luyện Chuột</h2>
+        <p className="text-slate-500 font-medium text-base">Luyện tốc độ di chuột, ngắm bắn và thao tác nhấp chuẩn xác.</p>
+      </button>
+
+      {/* Card 4: Vietnamese Practice */}
       <button 
         onClick={() => setMode('practice')}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-orange-50 hover:to-white border-b-8 border-slate-200 hover:border-orange-400 rounded-[2rem] p-8 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
+        className="group relative bg-white hover:bg-gradient-to-br hover:from-orange-50 hover:to-white border-b-8 border-slate-200 hover:border-orange-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
       >
-        <div className="text-9xl mb-8 group-hover:scale-110 transition-transform filter drop-shadow-lg">📝</div>
-        <h2 className="text-3xl font-extrabold text-slate-800 group-hover:text-orange-600 mb-3">Luyện Gõ Văn Bản</h2>
-        <p className="text-slate-500 font-medium text-lg">Gõ các đoạn văn mẫu dài, kiểm tra chính tả & tốc độ.</p>
+        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">📝</div>
+        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-orange-600 mb-3">Luyện Gõ Văn Bản</h2>
+        <p className="text-slate-500 font-medium text-base">Gõ các đoạn văn mẫu dài, kiểm tra chính tả &amp; tốc độ.</p>
       </button>
     </div>
   );
 
-  const renderLessonsView = () => (
-    <div className={`flex ${currentLesson ? 'h-screen w-full rounded-none m-0 border-0' : 'h-[calc(100vh-6rem)] rounded-2xl mx-2 mt-20 border border-slate-200/80'} overflow-hidden bg-slate-50 shadow-xl transition-all duration-200 relative`}>
-      {/* Sidebar List - Compact, Streamlined & Collapsible */}
-      <div 
-        className={`${
-          isSidebarOpen ? 'w-64 border-r border-slate-200 opacity-100' : 'w-0 border-none opacity-0 pointer-events-none'
-        } bg-white flex flex-col z-20 shrink-0 transition-all duration-300 ease-in-out overflow-hidden relative shadow-sm`}
-      >
-        <div className="p-2.5 border-b border-slate-100 bg-slate-50/50 min-w-[16rem]">
-           <div className="flex items-center justify-between gap-2">
-             <button 
-               onClick={() => {setMode('menu'); setCurrentLesson(null);}} 
-               className="text-slate-600 hover:text-blue-600 flex items-center gap-1 font-semibold text-xs bg-white hover:bg-blue-50 px-2 py-1 rounded-md border border-slate-200 transition-colors"
-             >
-               ⬅ Trang chủ
-             </button>
-             <div className="flex items-center gap-1.5">
-               <span className="text-[11px] font-bold text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded-full">
-                 {LESSONS.length} bài
-               </span>
-               <button
-                  onClick={() => setIsSidebarOpen(false)}
-                  className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 bg-white border border-slate-200 hover:border-blue-300 rounded-lg text-xs transition-all flex items-center justify-center shadow-2xs group"
-                  title="Thu gọn danh sách bài học"
+  const renderLessonsView = () => {
+    const activeLesson = currentLesson ?? LESSONS[0];
+
+    return (
+      <div className="flex h-screen w-full overflow-hidden bg-slate-50">
+        {/* Unified Collapsible Left Sidebar: Expanded shows labels + lesson names; Collapsed shows icons + lesson numbers only */}
+        <aside
+          className={`${
+            isSidebarOpen ? 'w-64' : 'w-14'
+          } bg-white border-r border-slate-200 flex flex-col z-20 shrink-0 transition-all duration-200 ease-out overflow-hidden`}
+        >
+          <div className={`${isSidebarOpen ? 'p-2.5' : 'p-2'} border-b border-slate-100 flex flex-col gap-2 shrink-0`}>
+            <button
+              type="button"
+              onClick={() => setMode('menu')}
+              title="Quay lại trang chủ"
+              aria-label="Quay lại trang chủ"
+              className={`w-full ${
+                isSidebarOpen ? 'px-2.5 py-2' : 'h-9 px-0'
+              } rounded-lg text-xs font-bold text-slate-700 hover:text-slate-950 bg-slate-100 hover:bg-slate-200/80 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer`}
+            >
+              <svg
+                className="w-4 h-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+              </svg>
+              {isSidebarOpen && <span>Quay lại</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen((prev) => !prev)}
+              title={isSidebarOpen ? 'Thu gọn danh sách bài học' : 'Mở rộng danh sách bài học'}
+              aria-label={isSidebarOpen ? 'Thu gọn danh sách bài học' : 'Mở rộng danh sách bài học'}
+              aria-expanded={isSidebarOpen}
+              className={`w-full ${
+                isSidebarOpen ? 'px-2.5 py-2' : 'h-9 px-0'
+              } rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                isSidebarOpen
+                  ? 'bg-blue-600 text-white hover:bg-blue-700'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'
+              }`}
+            >
+              <svg
+                className="w-4 h-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                {isSidebarOpen ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M15 19l-7-7 7-7" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M4 6h16M4 12h16M4 18h16" />
+                )}
+              </svg>
+              {isSidebarOpen && <span>Bài học</span>}
+            </button>
+          </div>
+
+          <div
+            className={`flex-1 overflow-y-auto ${
+              isSidebarOpen ? 'p-2.5 space-y-4' : 'p-2 space-y-2'
+            }`}
+          >
+            {(Object.entries(groupedLessons) as [string, Lesson[]][]).map(
+              ([groupTitle, lessons], groupIdx) => (
+                <div
+                  key={groupTitle}
+                  className={
+                    isSidebarOpen
+                      ? 'space-y-1'
+                      : groupIdx > 0
+                      ? 'pt-2 border-t border-slate-100 space-y-1'
+                      : 'space-y-1'
+                  }
                 >
-                  <svg className="w-4 h-4 transition-transform group-hover:-translate-x-0.5 text-slate-600 group-hover:text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
-                  </svg>
-                </button>
-             </div>
-           </div>
-        </div>
+                  {isSidebarOpen && (
+                    <div className="px-2 py-0.5 text-[11px] font-bold text-slate-400">
+                      {groupTitle}
+                    </div>
+                  )}
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-2.5 custom-scrollbar min-w-[16rem]">
-          {Object.entries(groupedLessons).map(([groupTitle, lessons]) => (
-            <div key={groupTitle} className="space-y-1">
-              <div className="px-1.5 py-0.5 text-[11px] font-bold text-blue-600 uppercase tracking-wide border-l-2 border-blue-500 bg-blue-50/40 rounded-r">
-                {groupTitle}
-              </div>
-              <div className="space-y-0.5">
-                {lessons.map(lesson => {
-                  const isSelected = currentLesson?.id === lesson.id;
-                  const lessonNumMatch = lesson.title.match(/Bài\s*(\d+)/i);
-                  const lessonNum = lessonNumMatch ? lessonNumMatch[1] : '';
-                  const rawName = lesson.title.includes(':') ? lesson.title.split(':')[1].trim() : lesson.title;
+                  <div className="space-y-0.5">
+                    {lessons.map((lesson) => {
+                      const isSelected = activeLesson.id === lesson.id;
+                      const lessonNumMatch = lesson.title.match(/Bài\s*(\d+)/i);
+                      const lessonNum =
+                        lessonNumMatch?.[1] ?? String(LESSONS.findIndex((l) => l.id === lesson.id) + 1);
+                      const rawName = lesson.title.includes(':')
+                        ? lesson.title.split(':')[1].trim()
+                        : lesson.title;
 
-                  return (
-                    <button
-                      key={lesson.id}
-                      onClick={() => handleLessonSelect(lesson)}
-                      className={`w-full text-left px-2 py-1.5 rounded-md transition-all text-xs flex items-center justify-between gap-1.5 group ${
-                        isSelected 
-                          ? 'bg-blue-600 text-white font-bold shadow-xs' 
-                          : 'bg-white hover:bg-blue-50/70 text-slate-700 hover:text-blue-700 border border-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        {lessonNum && (
-                          <span className={`w-5 h-4 text-[10px] font-bold rounded flex items-center justify-center shrink-0 ${
-                            isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 group-hover:bg-blue-100 group-hover:text-blue-700'
-                          }`}>
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => handleLessonSelect(lesson)}
+                          title={lesson.title}
+                          className={`w-full rounded-lg transition-colors text-xs flex items-center cursor-pointer ${
+                            isSidebarOpen
+                              ? 'text-left px-2.5 py-1.5 gap-2'
+                              : 'justify-center h-8 px-0'
+                          } ${
+                            isSelected
+                              ? 'bg-blue-600 text-white font-bold'
+                              : 'text-slate-700 hover:bg-slate-100 font-medium'
+                          }`}
+                        >
+                          <span
+                            className={`text-[11px] font-bold tabular-nums shrink-0 ${
+                              isSidebarOpen
+                                ? `w-5 ${isSelected ? 'text-blue-100' : 'text-slate-400'}`
+                                : isSelected
+                                ? 'text-white'
+                                : 'text-slate-600'
+                            }`}
+                          >
                             {lessonNum}
                           </span>
-                        )}
-                        <span className="truncate">
-                          {rawName || lesson.title}
-                        </span>
-                      </div>
-                      {isSelected && (
-                        <span className="text-[10px] text-white shrink-0">▶</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+                          {isSidebarOpen && (
+                            <span className="truncate">{rawName || lesson.title}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        </aside>
+
+        {/* Remaining Area: Virtual Keyboard & Typing Workspace */}
+        <div className="flex-1 relative bg-slate-50 flex flex-col overflow-y-auto min-w-0">
+          <TypingArea
+            key={`${activeLesson.id}-${retryCount}`}
+            lesson={activeLesson}
+            inputMethod={inputMethod}
+            onComplete={handleLessonComplete}
+            onExit={() => setMode('menu')}
+          />
         </div>
       </div>
-
-      {/* Main Content Area */}
-      <div className="flex-1 relative bg-slate-50/60 flex flex-col overflow-y-auto min-w-0">
-        {/* Toggle Button to reopen sidebar when collapsed */}
-        {!isSidebarOpen && (
-          <button
-            onClick={() => setIsSidebarOpen(true)}
-            title="Mở danh sách bài học"
-            className="absolute top-3 left-3 z-30 p-2 bg-white/95 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border border-slate-200 shadow-md hover:shadow-lg rounded-lg transition-all backdrop-blur-md group"
-          >
-            <svg className="w-4 h-4 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
-            </svg>
-          </button>
-        )}
-        {currentLesson ? (
-          <TypingArea 
-            key={`${currentLesson.id}-${retryCount}`}
-            lesson={currentLesson}
-            inputMethod={inputMethod}
-            onComplete={handleLessonComplete} 
-            onExit={() => setCurrentLesson(null)}
-          />
-        ) : (
-          /* Minimal Lesson Overview Grid */
-          <div className="p-3 sm:p-4 max-w-6xl mx-auto w-full space-y-2.5">
-            {Object.entries(groupedLessons).map(([groupTitle, lessons]) => (
-              <div key={groupTitle} className="bg-white p-2.5 rounded-xl border border-slate-200/80 shadow-xs">
-                <h3 className="text-xs font-extrabold text-blue-600 uppercase tracking-wider flex items-center gap-1.5 mb-2 pb-1 border-b border-slate-100">
-                  <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                  {groupTitle}
-                </h3>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5">
-                  {lessons.map(lesson => {
-                    const lessonNumMatch = lesson.title.match(/Bài\s*(\d+)/i);
-                    const lessonNum = lessonNumMatch ? lessonNumMatch[1] : '';
-                    const rawName = lesson.title.includes(':') ? lesson.title.split(':')[1].trim() : lesson.title;
-
-                    return (
-                      <button
-                        key={lesson.id}
-                        onClick={() => handleLessonSelect(lesson)}
-                        title={lesson.title}
-                        className="px-2.5 py-2 rounded-lg border border-slate-200/90 hover:border-blue-400 bg-slate-50/50 hover:bg-blue-50/70 transition-all text-left group flex items-center gap-2 min-w-0"
-                      >
-                        <span className="w-5 h-5 text-[10px] font-extrabold text-blue-600 bg-blue-100/70 group-hover:bg-blue-600 group-hover:text-white rounded flex items-center justify-center shrink-0 transition-colors">
-                          {lessonNum || lesson.id}
-                        </span>
-                        <span className="font-bold text-xs text-slate-700 group-hover:text-blue-700 truncate">
-                          {rawName || lesson.title}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+    );
+  };
 
   const renderGameView = () => {
     if (selectedGame === 'rain') {
@@ -279,6 +308,25 @@ const App: React.FC = () => {
         return <ZombieDefenseGame onExit={() => setSelectedGame(null)} />;
     }
     return <GameMenu onSelectGame={setSelectedGame} onBack={() => setMode('menu')} />;
+  };
+
+  const renderMouseGameView = () => {
+    if (selectedMouseGame === 'crossbow_master') {
+      return <CrossbowMasterGame onExit={() => setSelectedMouseGame(null)} />;
+    }
+    if (selectedMouseGame === 'phoenix_drag_drop') {
+      return <PhoenixDragDropGame onExit={() => setSelectedMouseGame(null)} />;
+    }
+    if (selectedMouseGame === 'ocean_diver') {
+      return <OceanDiverGame onExit={() => setSelectedMouseGame(null)} />;
+    }
+    if (selectedMouseGame === 'dual_blade') {
+      return <DualBladeGame onExit={() => setSelectedMouseGame(null)} />;
+    }
+    if (selectedMouseGame === 'fish_frenzy') {
+      return <FishFrenzyGame onExit={() => setSelectedMouseGame(null)} />;
+    }
+    return <MouseGameMenu onSelectGame={setSelectedMouseGame} onBack={() => setMode('menu')} />;
   };
 
   return (
@@ -314,8 +362,8 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* Header - Only show in Menu or if needed globally, but hidden in game, practice mode, and active lesson mode if desire full screen focus */}
-      {mode !== 'game' && mode !== 'practice' && !(mode === 'lessons' && currentLesson) && (
+      {/* Header - Only show on Main Menu */}
+      {mode === 'menu' && (
         <header className="fixed top-0 w-full z-40 pointer-events-none">
           <div className="max-w-7xl mx-auto px-6 py-6 flex justify-between items-center pointer-events-auto">
             {/* Logo */}
@@ -339,16 +387,17 @@ const App: React.FC = () => {
         </header>
       )}
 
-      {/* Main Content: Remove top padding in game/practice/lesson mode to prevent white gap */}
-      <main className={`flex-1 ${mode === 'game' || mode === 'practice' || (mode === 'lessons' && currentLesson) ? 'p-0' : ''}`}>
+      {/* Main Content */}
+      <main className={`flex-1 min-h-0 ${mode !== 'menu' ? 'p-0 overflow-hidden h-full' : ''}`}>
         {mode === 'menu' && renderMainMenu()}
         {mode === 'lessons' && renderLessonsView()}
-        {mode === 'game' && <div className="h-full">{renderGameView()}</div>}
+        {mode === 'game' && <div className="h-full w-full">{renderGameView()}</div>}
+        {mode === 'mouse_game' && <div className="h-full w-full">{renderMouseGameView()}</div>}
         {mode === 'practice' && <VietnamesePractice onBack={() => setMode('menu')} />}
       </main>
 
-      {/* Hide reference panel in game and practice mode */}
-      {mode !== 'game' && mode !== 'practice' && (
+      {/* Show compact Telex/VNI reference drawer in lessons mode */}
+      {mode === 'lessons' && (
         <ReferencePanel mode={inputMethod} onModeChange={setInputMethod} />
       )}
       

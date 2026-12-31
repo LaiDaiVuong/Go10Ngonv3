@@ -181,13 +181,13 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
   const stats = calculateStats();
 
   return (
-    <div className="flex flex-col h-full w-full px-4 pt-4 pb-0 max-w-[95%] mx-auto" onKeyDown={handleKeyDown} onKeyUp={handleKeyUp}>
+    <div className="relative flex flex-col h-full w-full px-4 pt-4 pb-0 max-w-[95%] mx-auto" onKeyDown={handleKeyDown} onKeyUp={handleKeyUp}>
       
       {/* Floating Finger Hints */}
       {activeFinger && !finalStats && (
          <>
             {isLeftHand && (
-              <div className="fixed left-6 top-1/2 -translate-y-1/2 z-50">
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 z-40 pointer-events-none">
                 <div className="bg-blue-100 border-2 border-blue-400 text-blue-800 px-4 py-2 rounded-xl shadow-lg animate-bounce text-center font-bold text-lg">
                    {FINGER_NAMES_VI[activeFinger]}
                    {isEnterNext && <div className="text-xs bg-white/50 rounded mt-1">ENTER</div>}
@@ -195,7 +195,7 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
               </div>
             )}
             {isRightHand && (
-              <div className="fixed right-6 top-1/2 -translate-y-1/2 z-50">
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 z-40 pointer-events-none">
                 <div className="bg-green-100 border-2 border-green-400 text-green-800 px-4 py-2 rounded-xl shadow-lg animate-bounce text-center font-bold text-lg">
                    {FINGER_NAMES_VI[activeFinger]}
                    {isEnterNext && <div className="text-xs bg-white/50 rounded mt-1">ENTER</div>}
