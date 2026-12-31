@@ -31,6 +31,16 @@ import {
   TargetVisualRig,
   SupernovaRig,
 } from '../utils/hyperWarpModels';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialToast,
+  TypingTutorialReplayButton,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
 
 interface HyperWarp3DGameProps {
   onExit: () => void;
@@ -290,9 +300,35 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const novaFlashRef = useRef<HTMLDivElement | null>(null);
   const novaRingHudRef = useRef<HTMLDivElement | null>(null);
+  const novaBarRef = useRef<HTMLDivElement | null>(null);
+  const lastTutSigRef = useRef('');
   const labelElementRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const completeEnemyWordRef = useRef<(enemy: EnemyEntity, fromNova?: boolean) => void>(() => {});
   const isComposingRef = useRef(false);
+  const tutToastTimerRef = useRef<number | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<'none' | 'type_first' | 'nova_hud'>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    vw: number;
+    vh: number;
+    word?: string;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    tutToastTimerRef.current = window.setTimeout(() => setTutorialToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    };
+  }, []);
 
   // Mutable high-frequency game state ref (never tears down WebGL on React renders)
   const gameRef = useRef({
@@ -331,6 +367,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     bannerTimer: 0,
     bannerText: null as string | null,
     bannerTone: 'cyan' as 'cyan' | 'amber' | 'red',
+    tutStep: 'none' as 'none' | 'type_first' | 'nova_hud',
     enemies: [] as EnemyEntity[],
     bossMissiles: [] as BossMissile[],
     lasers: [] as LaserBolt[],
@@ -1044,6 +1081,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         g.novaCharge = Math.min(100, g.novaCharge + novaGain);
         if (!wasReady && g.novaCharge >= 100) {
           showBanner('SIÊU TÂN TINH NOVA SẴN SÀNG! NHẤN TAB', 'amber', 2.4);
+          // Wait until 3 live enemies are on screen simultaneously before showing the Tab tutorial
         }
       }
 
@@ -1119,11 +1157,106 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         }
       }
 
+      if (g.tutStep === 'type_first' && !fromNova) {
+        markTypingTutorialSeen('hyperwarp');
+        g.tutStep = 'none';
+        setTutorialStep('none');
+        setTutorialSpot(null);
+        lastTutSigRef.current = '';
+      }
+
       syncLabelSnapshots();
       syncHudSnapshot();
     },
     [removeEnemy, showBanner, spawnDebrisBurst, spawnEnemy, spawnShockwave, syncHudSnapshot, syncLabelSnapshots]
   );
+
+  const handleSkipTutorial = useCallback(() => {
+    const g = gameRef.current;
+    if (g.tutStep === 'nova_hud') {
+      markTypingFeatureSeen('hyperwarp', 'nova');
+    } else {
+      markTypingTutorialSeen('hyperwarp');
+    }
+    g.tutStep = 'none';
+    setTutorialStep('none');
+    setTutorialSpot(null);
+    lastTutSigRef.current = '';
+    window.setTimeout(() => inputRef.current?.focus(), 20);
+  }, []);
+
+  const handleAdvanceTutorial = useCallback(() => {
+    const g = gameRef.current;
+    if (g.tutStep === 'nova_hud') {
+      markTypingFeatureSeen('hyperwarp', 'nova');
+      g.tutStep = 'none';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      lastTutSigRef.current = '';
+      showTutorialToast('Nhấn Tab bất cứ lúc nào khi Nova đầy 100%!');
+      window.setTimeout(() => inputRef.current?.focus(), 20);
+    } else if (g.tutStep === 'type_first') {
+      markTypingTutorialSeen('hyperwarp');
+      g.tutStep = 'none';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      lastTutSigRef.current = '';
+      window.setTimeout(() => inputRef.current?.focus(), 20);
+    }
+  }, [showTutorialToast]);
+
+  const seedInitialTutorialSpot = useCallback(() => {
+    const rect = canvasMountRef.current?.getBoundingClientRect();
+    const vw = rect && rect.width > 0 ? Math.round(rect.width) : 1280;
+    const vh = rect && rect.height > 0 ? Math.round(rect.height) : 720;
+    const firstEnemy = gameRef.current.enemies.find((e) => !e.dying);
+    const word = firstEnemy?.words[firstEnemy.wordIndex] || '';
+    lastTutSigRef.current = '';
+    setTutorialSpot({
+      x: Math.round(vw * 0.5),
+      y: Math.round(vh * 0.44),
+      w: 170,
+      h: 118,
+      vw,
+      vh,
+      word,
+    });
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    const g = gameRef.current;
+    if (g.phase !== 'playing') return;
+    if (g.novaCharge >= 100) {
+      g.tutStep = 'nova_hud';
+      setTutorialStep('nova_hud');
+      const mRect = canvasMountRef.current?.getBoundingClientRect();
+      const bRect = novaBarRef.current?.getBoundingClientRect();
+      const vw = mRect && mRect.width > 0 ? Math.round(mRect.width) : 1280;
+      const vh = mRect && mRect.height > 0 ? Math.round(mRect.height) : 720;
+      lastTutSigRef.current = '';
+      setTutorialSpot(
+        mRect && bRect && bRect.width > 0
+          ? {
+              x: Math.round(bRect.left - mRect.left - 8),
+              y: Math.round(bRect.top - mRect.top - 8),
+              w: Math.round(bRect.width + 16),
+              h: Math.round(bRect.height + 16),
+              vw,
+              vh,
+            }
+          : { x: Math.round(vw * 0.5 - 140), y: vh - 96, w: 280, h: 64, vw, vh }
+      );
+      window.setTimeout(() => inputRef.current?.focus(), 20);
+      return;
+    }
+    if (!g.enemies.some((e) => !e.dying)) {
+      spawnEnemy('asteroid');
+    }
+    g.tutStep = 'type_first';
+    setTutorialStep('type_first');
+    seedInitialTutorialSpot();
+    window.setTimeout(() => inputRef.current?.focus(), 20);
+  }, [seedInitialTutorialSpot, spawnEnemy]);
 
   // Keep ref synced so the 3D Supernova blast-wave loop can trigger progressive kills cleanly
   useEffect(() => {
@@ -1134,6 +1267,14 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
   const activateNovaUltimate = useCallback(() => {
     const g = gameRef.current;
     if (g.phase !== 'playing' || g.novaCharge < 100 || !g.supernova || g.supernova.active) return;
+
+    if (g.tutStep === 'nova_hud') {
+      markTypingFeatureSeen('hyperwarp', 'nova');
+      g.tutStep = 'none';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      lastTutSigRef.current = '';
+    }
 
     g.novaCharge = 0;
     const shipPos = g.starfighter?.group.position;
@@ -1208,11 +1349,22 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     setSettingsOpen(false);
     setIsNewRecord(false);
     setPhase('playing');
-    showBanner('ĐỢT 1 — KHAI HỎA!', 'cyan', 2.0);
     spawnEnemy('asteroid');
+    resetTypingTutorial('hyperwarp');
+    if (!hasSeenTypingTutorial('hyperwarp')) {
+      g.tutStep = 'type_first';
+      setTutorialStep('type_first');
+      seedInitialTutorialSpot();
+    } else {
+      g.tutStep = 'none';
+      setTutorialStep('none');
+      lastTutSigRef.current = '';
+      setTutorialSpot(null);
+      showBanner('ĐỢT 1 — KHAI HỎA!', 'cyan', 2.0);
+    }
     syncHudSnapshot();
     window.setTimeout(() => inputRef.current?.focus(), 40);
-  }, [clearAllCombatEntities, showBanner, spawnEnemy, syncHudSnapshot]);
+  }, [clearAllCombatEntities, seedInitialTutorialSpot, showBanner, spawnEnemy, syncHudSnapshot]);
 
   // Process typed text changes (works for both direct typing & Vietnamese IME)
   const processTypedValue = useCallback(
@@ -1922,8 +2074,15 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
             ? Math.min(4 + Math.floor(g.wave / 2), 5)
             : Math.min(5 + Math.floor(g.wave / 2), 6);
 
-        if (!hasBoss) {
+        const tutPaused = g.tutStep !== 'none';
+        const awaitingNovaTrio =
+          g.novaCharge >= 100 && !hasSeenTypingFeature('hyperwarp', 'nova') && g.tutStep === 'none';
+
+        if (!hasBoss && !tutPaused) {
           g.spawnTimer -= dt;
+          if (awaitingNovaTrio && g.spawnTimer > 0.45) {
+            g.spawnTimer = 0.45;
+          }
           if (g.spawnTimer <= 0 && g.enemies.length < maxActive) {
             spawnEnemy();
             const baseInterval =
@@ -1938,7 +2097,35 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
                 : 1.55;
             const waveStep =
               g.difficulty === 'very_easy' ? 0.05 : g.difficulty === 'easy' ? 0.06 : 0.08;
-            g.spawnTimer = Math.max(0.95, baseInterval - (g.wave - 1) * waveStep);
+            g.spawnTimer = awaitingNovaTrio
+              ? 0.45
+              : Math.max(0.95, baseInterval - (g.wave - 1) * waveStep);
+          }
+        }
+
+        // Open Supernova Tab tutorial only when 3 live enemies are simultaneously on screen
+        if (awaitingNovaTrio) {
+          const aliveCount = g.enemies.reduce((acc, e) => acc + (e.dying ? 0 : 1), 0);
+          if (aliveCount >= 3) {
+            g.tutStep = 'nova_hud';
+            setTutorialStep('nova_hud');
+            const mRect = canvasMountRef.current?.getBoundingClientRect();
+            const bRect = novaBarRef.current?.getBoundingClientRect();
+            const vw = mRect && mRect.width > 0 ? Math.round(mRect.width) : 1280;
+            const vh = mRect && mRect.height > 0 ? Math.round(mRect.height) : 720;
+            lastTutSigRef.current = '';
+            setTutorialSpot(
+              mRect && bRect && bRect.width > 0
+                ? {
+                    x: Math.round(bRect.left - mRect.left - 8),
+                    y: Math.round(bRect.top - mRect.top - 8),
+                    w: Math.round(bRect.width + 16),
+                    h: Math.round(bRect.height + 16),
+                    vw,
+                    vh,
+                  }
+                : { x: Math.round(vw * 0.5 - 140), y: vh - 96, w: 280, h: 64, vw, vh }
+            );
           }
         }
 
@@ -2033,6 +2220,13 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
                 }
               }
             }
+          } else if (tutPaused) {
+            // Keep target gently floating in clear range during the guided tutorial
+            if (e.z < -26) {
+              e.x += e.vx * dt * 0.65;
+              e.y += e.vy * dt * 0.65;
+              e.z += e.vz * dt * 0.65;
+            }
           } else {
             // Multi-directional 3D flight converging on the player starfighter
             e.x += e.vx * dt;
@@ -2112,8 +2306,8 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           }
         }
 
-        // Process enemies that collided with player ship
-        if (hitEnemies.length > 0 && g.phase === 'playing') {
+        // Process enemies that collided with player ship (shield protected during guided tutorial)
+        if (hitEnemies.length > 0 && g.phase === 'playing' && !tutPaused) {
           hitEnemies.forEach((he) => {
             g.enemies = g.enemies.filter((x) => x.id !== he.id);
             spawnDebrisBurst(he.x, he.y, 4.2, 24, 0xef4444, 1.0);
@@ -2776,6 +2970,42 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         item.el.style.opacity = item.opacity.toFixed(2);
       }
 
+      // Emit real-time spotlight cutout rect for the direct typing tutorial
+      if (g.phase === 'playing' && g.tutStep !== 'none') {
+        if (g.tutStep === 'type_first') {
+          const tutEnemy = g.enemies.find((e) => !e.dying);
+          if (tutEnemy) {
+            _projVec.set(tutEnemy.x, tutEnemy.y + tutEnemy.labelOffsetY * 0.5, tutEnemy.z);
+            _projVec.project(camera);
+            if (_projVec.z <= 1) {
+              const sx = Math.round(Math.max(104, Math.min(viewW - 104, (_projVec.x * 0.5 + 0.5) * viewW)));
+              const sy = Math.round(Math.max(120, Math.min(viewH - 120, (-_projVec.y * 0.5 + 0.5) * viewH)));
+              const word = tutEnemy.words[tutEnemy.wordIndex] || '';
+              const nextSig = `first:${sx}:${sy}:${viewW}:${viewH}:${word}`;
+              if (nextSig !== lastTutSigRef.current) {
+                lastTutSigRef.current = nextSig;
+                setTutorialSpot({ x: sx, y: sy, w: 170, h: 118, vw: viewW, vh: viewH, word });
+              }
+            }
+          }
+        } else if (g.tutStep === 'nova_hud' && novaBarRef.current && mount) {
+          const mRect = mount.getBoundingClientRect();
+          const bRect = novaBarRef.current.getBoundingClientRect();
+          const x = Math.round(bRect.left - mRect.left - 8);
+          const y = Math.round(bRect.top - mRect.top - 8);
+          const w = Math.round(bRect.width + 16);
+          const h = Math.round(bRect.height + 16);
+          const nextSig = `nova:${x}:${y}:${w}:${h}:${viewW}:${viewH}`;
+          if (nextSig !== lastTutSigRef.current) {
+            lastTutSigRef.current = nextSig;
+            setTutorialSpot({ x, y, w, h, vw: viewW, vh: viewH });
+          }
+        }
+      } else if (lastTutSigRef.current !== '') {
+        lastTutSigRef.current = '';
+        setTutorialSpot(null);
+      }
+
       // Render frame
       if (isSoftwareGl || !composer) {
         renderer.render(scene, camera);
@@ -3074,6 +3304,13 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
             </div>
           )}
 
+          {phase === 'playing' && (
+            <TypingTutorialReplayButton
+              onClick={() => handleOpenTutorial()}
+              title="Xem lại hướng dẫn Chiến Cơ Không Gian"
+            />
+          )}
+
           {/* Compact Gear Settings Button (consolidates Camera, Audio & Pause) */}
           <div className="relative">
             <button
@@ -3223,6 +3460,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       {phase === 'playing' && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20">
           <div
+            ref={novaBarRef}
             className={`pointer-events-auto flex items-center gap-5 px-5 py-2.5 rounded-xl border bg-[#0b1120]/90 transition-colors ${
               inputErrorFlash ? 'border-red-500' : 'border-slate-700/75'
             }`}
@@ -3527,6 +3765,63 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           </div>
         </div>
       )}
+
+      {/* Direct In-Game Spotlight Tutorial */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <TypingSpotlightTutorial
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          preferredDock={tutorialStep === 'type_first' ? 'bottom' : 'center-top'}
+          spotlights={
+            tutorialStep === 'type_first'
+              ? [
+                  {
+                    kind: 'circle',
+                    x: tutorialSpot.x,
+                    y: tutorialSpot.y,
+                    r: 86,
+                    color: '#22d3ee',
+                  },
+                ]
+              : [
+                  {
+                    kind: 'rect',
+                    x: tutorialSpot.x,
+                    y: tutorialSpot.y,
+                    w: tutorialSpot.w,
+                    h: tutorialSpot.h,
+                    rx: 14,
+                    color: '#fbbf24',
+                  },
+                ]
+          }
+          keyIcon={tutorialStep === 'type_first' ? 'letters' : 'space_enter'}
+          keyHintText={
+            tutorialStep === 'type_first'
+              ? (tutorialSpot.word?.[0] ?? 'A').toUpperCase()
+              : 'TAB'
+          }
+          title={
+            tutorialStep === 'type_first'
+              ? 'Gõ từ trên mục tiêu để bắn'
+              : 'Siêu Tân Tinh Nova đã sẵn sàng!'
+          }
+          subtitle={
+            tutorialStep === 'type_first'
+              ? `Gõ "${tutorialSpot.word || 'từ mẫu'}" để khóa mục tiêu và khai hỏa laser. Nhấn Backspace để xóa khi gõ nhầm.`
+              : 'Nhấn phím Tab (hoặc bấm nút) để kích hoạt Nova quét sạch toàn màn hình!'
+          }
+          badgeLabel={tutorialStep === 'type_first' ? 'Bước 1/1' : 'Khả dụng ngay'}
+          stepIndex={1}
+          totalSteps={1}
+          accent={tutorialStep === 'type_first' ? 'cyan' : 'amber'}
+          nextLabel={tutorialStep === 'nova_hud' ? 'Đã hiểu' : 'Đã hiểu'}
+          onNext={handleAdvanceTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="cyan" />}
     </div>
   );
 };

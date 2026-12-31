@@ -18,6 +18,19 @@ import {
   renderSpaceExpeditionScene,
 } from '../utils/spaceExpeditionRenderer';
 import { spaceAudio } from '../utils/spaceExpeditionAudio';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialReplayButton,
+  TypingTutorialToast,
+  TypingSpotlightShape,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
+
+type ExpeditionTutStep = 'none' | 'move_ship' | 'loot_word' | 'weapon_dock' | 'nuke_btn';
 
 interface SpaceExpeditionGameProps {
   onExit: () => void;
@@ -201,6 +214,126 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef({ width: 1280, height: 720 });
+  const nukeBtnRef = useRef<HTMLDivElement | null>(null);
+  const armoryRef = useRef<HTMLDivElement | null>(null);
+
+  // Opening interactive tutorial state
+  const [tutStep, setTutStep] = useState<ExpeditionTutStep>('none');
+  const tutStepRef = useRef<ExpeditionTutStep>('none');
+  const [tutToast, setTutToast] = useState<string | null>(null);
+  const lastTutSigRef = useRef('');
+  const [tutLayout, setTutLayout] = useState<{
+    vw: number;
+    vh: number;
+    playerX: number;
+    loot: { x: number; y: number; word: string } | null;
+    nukeRect: { x: number; y: number; w: number; h: number } | null;
+    armoryRect: { x: number; y: number; w: number; h: number } | null;
+  }>({
+    vw: 1280,
+    vh: 720,
+    playerX: 50,
+    loot: null,
+    nukeRect: null,
+    armoryRect: null,
+  });
+
+  const setTutorialStep = useCallback((next: ExpeditionTutStep) => {
+    tutStepRef.current = next;
+    setTutStep(next);
+  }, []);
+
+  const ensureTutorialLoot = useCallback(() => {
+    if (itemsRef.current.length === 0) {
+      const sampleWord = 'power';
+      itemsRef.current.push({
+        id: nextEntityIdRef.current++,
+        type: 'upgrade',
+        x: 50,
+        y: 36,
+        word: sampleWord,
+        typedIndex: 0,
+      });
+    }
+  }, []);
+
+  const measureTutorialLayout = useCallback(() => {
+    const container = containerRef.current;
+    const cRect = container?.getBoundingClientRect();
+    const vw = cRect ? Math.max(320, Math.round(cRect.width)) : viewportRef.current.width;
+    const vh = cRect ? Math.max(240, Math.round(cRect.height)) : viewportRef.current.height;
+    const toRel = (el: HTMLElement | null) => {
+      if (!el || !cRect) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        x: r.left - cRect.left - 6,
+        y: r.top - cRect.top - 6,
+        w: r.width + 12,
+        h: r.height + 12,
+      };
+    };
+    const firstLoot = itemsRef.current[0];
+    const nextLayout = {
+      vw,
+      vh,
+      playerX: playerXRef.current,
+      loot: firstLoot ? { x: firstLoot.x, y: firstLoot.y, word: firstLoot.word } : null,
+      nukeRect: toRel(nukeBtnRef.current),
+      armoryRect: toRel(armoryRef.current),
+    };
+    const sig = JSON.stringify({
+      vw: nextLayout.vw,
+      vh: nextLayout.vh,
+      px: Math.round(nextLayout.playerX),
+      lx: nextLayout.loot ? Math.round(nextLayout.loot.x) : -1,
+      ly: nextLayout.loot ? Math.round(nextLayout.loot.y) : -1,
+      lw: nextLayout.loot?.word ?? '',
+      nr: nextLayout.nukeRect ? [Math.round(nextLayout.nukeRect.x), Math.round(nextLayout.nukeRect.y), Math.round(nextLayout.nukeRect.w), Math.round(nextLayout.nukeRect.h)] : null,
+      ar: nextLayout.armoryRect ? [Math.round(nextLayout.armoryRect.x), Math.round(nextLayout.armoryRect.y), Math.round(nextLayout.armoryRect.w), Math.round(nextLayout.armoryRect.h)] : null,
+    });
+    if (sig !== lastTutSigRef.current) {
+      lastTutSigRef.current = sig;
+      setTutLayout(nextLayout);
+    }
+  }, []);
+
+  const showTutToast = useCallback((msg: string) => {
+    setTutToast(msg);
+    window.setTimeout(() => {
+      setTutToast((prev) => (prev === msg ? null : prev));
+    }, 2400);
+  }, []);
+
+  const finishTutorial = useCallback(
+    (msg?: string) => {
+      if (tutStepRef.current === 'loot_word') {
+        markTypingFeatureSeen('expedition', 'loot');
+      } else {
+        markTypingTutorialSeen('expedition');
+      }
+      setTutorialStep('none');
+      lastSpawnTimeRef.current = Date.now();
+      if (msg) showTutToast(msg);
+    },
+    [setTutorialStep, showTutToast]
+  );
+
+  const advanceToLootStep = useCallback(() => {
+    setTutorialStep('weapon_dock');
+    window.requestAnimationFrame(measureTutorialLayout);
+  }, [measureTutorialLayout, setTutorialStep]);
+
+  const replayTutorial = useCallback(() => {
+    if (gameState !== 'playing') return;
+    lastTutSigRef.current = '';
+    if (itemsRef.current.length > 0) {
+      setTutorialStep('loot_word');
+    } else {
+      setTutorialStep('move_ship');
+    }
+    window.requestAnimationFrame(measureTutorialLayout);
+  }, [gameState, measureTutorialLayout, setTutorialStep]);
 
   // Mutable 60FPS simulation refs
   const starsRef = useRef(createSpaceStars(170));
@@ -441,7 +574,15 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
     });
 
     setGameState('playing');
-    showBanner(gameMode === 'campaign' ? 'WAVE 1 / 20' : 'WAVE 1 · SINH TỒN');
+    resetTypingTutorial('expedition');
+    if (!hasSeenTypingTutorial('expedition')) {
+      lastTutSigRef.current = '';
+      setTutorialStep('move_ship');
+      window.requestAnimationFrame(measureTutorialLayout);
+    } else {
+      setTutorialStep('none');
+      showBanner(gameMode === 'campaign' ? 'WAVE 1 / 20' : 'WAVE 1 · SINH TỒN');
+    }
   };
 
   const killPlayer = useCallback(() => {
@@ -538,8 +679,13 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
 
       setActiveTargetId(null);
       itemsRef.current = itemsRef.current.filter((i) => i.id !== item.id);
+      if (tutStepRef.current === 'loot_word') {
+        markTypingFeatureSeen('expedition', 'loot');
+        setTutorialStep('none');
+        lastSpawnTimeRef.current = Date.now();
+      }
     },
-    [spawnBurst, spawnFloatingText]
+    [measureTutorialLayout, setTutorialStep, spawnBurst, spawnFloatingText]
   );
 
   // Canvas DPI ResizeObserver
@@ -596,6 +742,11 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           typedIndex: 0,
           phase: Math.random() * Math.PI * 2,
         });
+        if (!hasSeenTypingFeature('expedition', 'loot') && tutStepRef.current === 'none') {
+          lastTutSigRef.current = '';
+          setTutorialStep('loot_word');
+          window.requestAnimationFrame(measureTutorialLayout);
+        }
       }
     };
 
@@ -764,8 +915,8 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           }
         }
 
-        // 2. NORMAL ENEMY SPAWN
-        if (!isNukeActive && !bossActive && spawnedCount < BOSS_SPAWN_THRESHOLD) {
+        // 2. NORMAL ENEMY SPAWN (paused while opening tutorial is active)
+        if (tutStepRef.current === 'none' && !isNukeActive && !bossActive && spawnedCount < BOSS_SPAWN_THRESHOLD) {
           const diffConfig = DIFFICULTY_CONFIG[difficulty];
           const baseInterval = Math.max(500, 2000 - currentWaveRef.current * 100);
           const spawnInterval = baseInterval * diffConfig.spawnRateMult;
@@ -1307,8 +1458,8 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
             e.rotation = (e.rotation || 0) + (e.rotSpeed || 0.7) * dt;
           }
 
-          // Player Collision
-          if (!isPlayerDeadRef.current && !isInvincibleNow) {
+          // Player Collision (paused during tutorial)
+          if (tutStepRef.current === 'none' && !isPlayerDeadRef.current && !isInvincibleNow) {
             const d = Math.sqrt((e.x - currentPlayerX) ** 2 + (e.y - PLAYER_Y) ** 2);
             if (d < 5.5) {
               killPlayer();
@@ -1331,7 +1482,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           if (b.y >= 105 || b.x <= 0 || b.x >= 100) return false;
 
           const hitRadius = b.type === 'bomb' ? 7 : 4.8;
-          if (!isPlayerDeadRef.current && !isInvincibleNow) {
+          if (tutStepRef.current === 'none' && !isPlayerDeadRef.current && !isInvincibleNow) {
             const d = Math.sqrt((b.x - currentPlayerX) ** 2 + (b.y - PLAYER_Y) ** 2);
             if (d < hitRadius) {
               killPlayer();
@@ -1446,8 +1597,13 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           });
         }
 
-        // 7. LOOT MOVEMENT
+        // 7. LOOT MOVEMENT (float calmly around center while teaching loot typing)
         itemsRef.current = itemsRef.current.filter((item) => {
+          if (tutStepRef.current === 'loot_word') {
+            if (item.y < 36) item.y = Math.min(36, item.y + 0.055 * step);
+            else item.y = 36 + Math.sin(elapsedRef.current * 2.2) * 1.4;
+            return true;
+          }
           item.y += 0.055 * step;
           if (item.y >= 104) {
             if (activeTargetIdRef.current === item.id) {
@@ -1507,6 +1663,9 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           } else {
             setBossHud((prev) => (prev ? null : prev));
           }
+          if (tutStepRef.current !== 'none') {
+            measureTutorialLayout();
+          }
         }
       }
 
@@ -1550,7 +1709,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [gameState, difficulty, gameMode, killPlayer, showBanner, spawnBurst, spawnFloatingText]);
+  }, [gameState, difficulty, gameMode, killPlayer, measureTutorialLayout, showBanner, spawnBurst, spawnFloatingText]);
 
   // Keyboard Input Handler
   useEffect(() => {
@@ -1567,11 +1726,13 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
       if (e.key === 'ArrowLeft') {
         movementRef.current.left = true;
         e.preventDefault();
+        if (tutStepRef.current === 'move_ship') advanceToLootStep();
         return;
       }
       if (e.key === 'ArrowRight') {
         movementRef.current.right = true;
         e.preventDefault();
+        if (tutStepRef.current === 'move_ship') advanceToLootStep();
         return;
       }
 
@@ -1708,6 +1869,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
     launchMissile,
     spawnFloatingText,
     togglePause,
+    advanceToLootStep,
   ]);
 
   const weaponLevelTierColor =
@@ -1890,8 +2052,9 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
               </div>
             </div>
 
-            {/* Right: Sound & Pause Controls */}
+            {/* Right: Tutorial Replay, Sound & Pause Controls */}
             <div className="pointer-events-auto flex items-center gap-2">
+              <TypingTutorialReplayButton onClick={replayTutorial} />
               <button
                 onClick={toggleMute}
                 title={isMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
@@ -1944,7 +2107,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           )}
 
           {/* LEFT PANEL: TACTICAL NUKE MODULE */}
-          <div className="absolute left-4 top-1/2 -translate-y-1/2 w-40 z-20">
+          <div ref={nukeBtnRef} className="absolute left-4 top-1/2 -translate-y-1/2 w-40 z-20">
             <button
               type="button"
               onClick={() => {
@@ -1990,7 +2153,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           </div>
 
           {/* RIGHT PANEL: COMPACT WEAPON ARMORY DOCK */}
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 w-44 flex flex-col gap-2 z-20">
+          <div ref={armoryRef} className="absolute right-4 top-1/2 -translate-y-1/2 w-44 flex flex-col gap-2 z-20">
             {(Object.keys(WEAPONS) as SpaceWeaponType[]).map((type) => {
               const isActive = currentWeapon === type;
               const isTarget = activeTargetId === type;
@@ -2030,6 +2193,108 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
               );
             })}
           </div>
+
+          {tutStep !== 'none' && (() => {
+            const vw = tutLayout.vw;
+            const vh = tutLayout.vh;
+            if (tutStep === 'move_ship') {
+              const px = (tutLayout.playerX / 100) * vw;
+              const py = (PLAYER_Y / 100) * vh;
+              const spotlights: TypingSpotlightShape[] = [
+                { kind: 'circle', x: px, y: py, r: 64, color: '#22d3ee' },
+              ];
+              return (
+                <TypingSpotlightTutorial
+                  spotlights={spotlights}
+                  viewportWidth={vw}
+                  viewportHeight={vh}
+                  preferredDock="center-top"
+                  keyIcon="arrows_lr"
+                  title="Di chuyển phi thuyền"
+                  subtitle="Nhấn phím ← hoặc → để né đạn và áp sát địch. Phi thuyền sẽ tự động bắn!"
+                  stepIndex={1}
+                  totalSteps={missileCount > 0 ? 3 : 2}
+                  accent="cyan"
+                  nextLabel="Tiếp tục →"
+                  onNext={advanceToLootStep}
+                  onSkip={() => finishTutorial()}
+                />
+              );
+            }
+            if (tutStep === 'loot_word') {
+              const loot = tutLayout.loot;
+              const lx = loot ? (loot.x / 100) * vw : vw * 0.5;
+              const ly = loot ? (loot.y / 100) * vh : vh * 0.36;
+              const word = loot?.word ?? 'power';
+              return (
+                <TypingSpotlightTutorial
+                  spotlights={[{ kind: 'circle', x: lx, y: ly, r: 68, color: '#34d399' }]}
+                  viewportWidth={vw}
+                  viewportHeight={vh}
+                  preferredDock="bottom"
+                  keyIcon="letters"
+                  keyHintText={word[0]?.toUpperCase() || 'P'}
+                  title="Vật phẩm vừa rơi!"
+                  subtitle={`Gõ từ "${word}" để nâng cấp vũ khí, hồi mạng hoặc nhận thêm tên lửa!`}
+                  badgeLabel="Khả dụng ngay"
+                  stepIndex={1}
+                  totalSteps={1}
+                  accent="emerald"
+                  nextLabel="Đã hiểu"
+                  onNext={() => finishTutorial('Gõ từ trên vật phẩm để nhặt bất cứ lúc nào!')}
+                  onSkip={() => finishTutorial()}
+                />
+              );
+            }
+            if (tutStep === 'weapon_dock') {
+              const rect = tutLayout.armoryRect ?? { x: vw - 198, y: vh * 0.5 - 150, w: 188, h: 300 };
+              return (
+                <TypingSpotlightTutorial
+                  spotlights={[{ kind: 'rect', x: rect.x, y: rect.y, w: rect.w, h: rect.h, rx: 16, color: '#fbbf24' }]}
+                  viewportWidth={vw}
+                  viewportHeight={vh}
+                  preferredDock="bottom"
+                  keyIcon="digits"
+                  title="Đổi 6 loại vũ khí"
+                  subtitle="Gõ mã 3 chữ số cạnh mỗi súng để đổi vũ khí (Laser, Súng Điện, Tên Lửa, Thần Cung…)."
+                  stepIndex={2}
+                  totalSteps={missileCount > 0 ? 3 : 2}
+                  accent="amber"
+                  nextLabel={missileCount > 0 ? 'Tiếp tục →' : 'Đã hiểu'}
+                  onNext={() => {
+                    if (missileCount > 0) {
+                      setTutorialStep('nuke_btn');
+                      window.requestAnimationFrame(measureTutorialLayout);
+                    } else {
+                      finishTutorial('Chúc phi công thắng lợi!');
+                    }
+                  }}
+                  onSkip={() => finishTutorial()}
+                />
+              );
+            }
+            const nukeRect = tutLayout.nukeRect ?? { x: 10, y: vh * 0.5 - 70, w: 172, h: 140 };
+            return (
+              <TypingSpotlightTutorial
+                spotlights={[{ kind: 'rect', x: nukeRect.x, y: nukeRect.y, w: nukeRect.w, h: nukeRect.h, rx: 16, color: '#fb7185' }]}
+                viewportWidth={vw}
+                viewportHeight={vh}
+                preferredDock="bottom-right"
+                keyIcon="symbol"
+                keyHintText={missileSentence}
+                title="Tên lửa Nuke đang sẵn sàng!"
+                subtitle={`Gõ ký tự "${missileSentence}" hoặc bấm trực tiếp vào ô này để quét sạch chiến trường!`}
+                stepIndex={3}
+                totalSteps={3}
+                accent="rose"
+                nextLabel="Đã hiểu"
+                onNext={() => finishTutorial('Chúc phi công thắng lợi!')}
+                onSkip={() => finishTutorial()}
+              />
+            );
+          })()}
+
+          {tutToast && <TypingTutorialToast message={tutToast} accent="cyan" />}
         </>
       )}
 

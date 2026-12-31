@@ -15,6 +15,16 @@ import {
   renderOrbitalScene,
 } from '../utils/earthDefenseRenderer';
 import { hyperWarpAudio } from '../utils/hyperWarpAudio';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialToast,
+  TypingTutorialReplayButton,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
 
 export interface SpaceShooterGameProps {
   onExit: () => void;
@@ -314,6 +324,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const shieldHudRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<SimulationState>(createInitialSim());
   const labelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const phaseRef = useRef<GamePhase>(phase);
@@ -322,6 +333,26 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
   const bannerTimerRef = useRef<number | null>(null);
   const repairTimerRef = useRef<number | null>(null);
   const errorShakeTimerRef = useRef<number | null>(null);
+  const tutStepRef = useRef<'none' | 'type_ship' | 'shield_boss'>('none');
+  const lastTutSigRef = useRef('');
+  const tutToastTimerRef = useRef<number | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<'none' | 'type_ship' | 'shield_boss'>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    vw: number;
+    vh: number;
+    word?: string;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    tutToastTimerRef.current = window.setTimeout(() => setTutorialToast(null), 2600);
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -538,6 +569,11 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
         sim.bossActive = true;
         hyperWarpAudio.playBossAlert();
         showBossBanner(`CẢNH BÁO: CHIẾN HẠM BOSS ĐỢT ${sim.wave}`);
+        if (!hasSeenTypingFeature('earth_defense', 'boss') && tutStepRef.current === 'none') {
+          tutStepRef.current = 'shield_boss';
+          lastTutSigRef.current = '';
+          setTutorialStep('shield_boss');
+        }
         syncLabelsSnapshot();
         syncHudSnapshot();
         return;
@@ -637,11 +673,69 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
       setIsNewRecord(false);
       setSettingsOpen(false);
       setWordLabels([]);
+      lastTutSigRef.current = '';
+      resetTypingTutorial('earth_defense');
+      if (!hasSeenTypingTutorial('earth_defense')) {
+        tutStepRef.current = 'type_ship';
+        setTutorialStep('type_ship');
+        setTutorialSpot(null);
+        fresh.spawnTimer = 0.05;
+      } else {
+        tutStepRef.current = 'none';
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
       setPhase('playing');
       syncHudSnapshot({ bossBanner: null, repairBanner: false });
     },
     [syncHudSnapshot]
   );
+
+  const handleSkipTutorial = useCallback(() => {
+    if (tutStepRef.current === 'shield_boss') {
+      markTypingFeatureSeen('earth_defense', 'boss');
+    } else {
+      markTypingTutorialSeen('earth_defense');
+    }
+    tutStepRef.current = 'none';
+    lastTutSigRef.current = '';
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleAdvanceTutorial = useCallback(() => {
+    if (tutStepRef.current === 'shield_boss') {
+      markTypingFeatureSeen('earth_defense', 'boss');
+      tutStepRef.current = 'none';
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      showTutorialToast('Hạ Boss Chiến Hạm để hồi +1 Khiên!');
+    } else if (tutStepRef.current === 'type_ship') {
+      markTypingTutorialSeen('earth_defense');
+      tutStepRef.current = 'none';
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+    }
+  }, [showTutorialToast]);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
+    if (simRef.current.bossActive) {
+      tutStepRef.current = 'shield_boss';
+      lastTutSigRef.current = '';
+      setTutorialStep('shield_boss');
+      return;
+    }
+    if (simRef.current.enemies.length === 0) {
+      spawnEnemy(false);
+    }
+    tutStepRef.current = 'type_ship';
+    lastTutSigRef.current = '';
+    setTutorialStep('type_ship');
+    setTutorialSpot(null);
+  }, [spawnEnemy]);
 
   const returnToMenu = useCallback(() => {
     const sim = simRef.current;
@@ -800,21 +894,23 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
           const cfg = DIFFICULTIES[difficultyRef.current];
           const geo = getEarthGeometry(sim.width, sim.height);
 
+          const tutPaused = tutStepRef.current !== 'none';
           // Spawn cadence
-          sim.spawnTimer -= dt;
-          if (sim.spawnTimer <= 0) {
-            if (!sim.bossActive && sim.killsSinceBoss >= cfg.bossThreshold) {
-              spawnEnemy(true);
-              sim.spawnTimer = 2.6;
-            } else {
-              // During Boss fight, still trickle occasional escorts so pace stays lively
-              const cap = sim.bossActive ? Math.max(2, Math.floor(cfg.maxEnemies * 0.5)) : cfg.maxEnemies;
-              if (sim.enemies.length < cap) {
-                spawnEnemy(false);
+          if (!tutPaused || sim.enemies.length === 0) {
+            sim.spawnTimer -= dt;
+            if (sim.spawnTimer <= 0) {
+              if (!sim.bossActive && sim.killsSinceBoss >= cfg.bossThreshold) {
+                spawnEnemy(true);
+                sim.spawnTimer = 2.6;
+              } else {
+                const cap = sim.bossActive ? Math.max(2, Math.floor(cfg.maxEnemies * 0.5)) : cfg.maxEnemies;
+                if (sim.enemies.length < cap) {
+                  spawnEnemy(false);
+                }
+                const waveIntervalScale = Math.max(0.68, 1 - (sim.wave - 1) * 0.045);
+                sim.spawnTimer =
+                  cfg.spawnInterval * waveIntervalScale * (sim.bossActive ? 1.55 : 1);
               }
-              const waveIntervalScale = Math.max(0.68, 1 - (sim.wave - 1) * 0.045);
-              sim.spawnTimer =
-                cfg.spawnInterval * waveIntervalScale * (sim.bossActive ? 1.55 : 1);
             }
           }
 
@@ -834,6 +930,11 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
               e.y += e.speed * dt;
               e.bankTilt = vx * 0.6;
               e.angle = 0;
+            } else if (tutPaused) {
+              // Keep enemy cruising gently in safe upper orbit while tutorial is active
+              if (e.y < 0.32) {
+                e.y += e.speed * dt * 0.85;
+              }
             } else {
               const dxNorm = e.targetX - e.x;
               const dyNorm = Math.max(0.08, e.targetY - e.y);
@@ -854,7 +955,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
             const shipNoseOffset = e.kind === 'boss' ? 46 * scale : e.kind === 'cruiser' ? 28 * scale : 20 * scale;
             const shieldY = getShieldArcYAtX(px, sim.width, sim.height);
 
-            if (py + shipNoseOffset >= shieldY - 2) {
+            if (!tutPaused && py + shipNoseOffset >= shieldY - 2) {
               shieldBreached = true;
               const impactY = shieldY;
               const impactAngle = Math.atan2(impactY - geo.cy, px - geo.cx);
@@ -955,6 +1056,37 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
           el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
           el.style.opacity = e.y < -0.04 ? '0' : '1';
         }
+      }
+
+      // Emit real-time spotlight coordinates for opening tutorial
+      if (currentPhase === 'playing' && tutStepRef.current !== 'none' && sim.width > 0 && sim.height > 0) {
+        if (tutStepRef.current === 'type_ship') {
+          const target = sim.enemies[0];
+          if (target) {
+            const px = Math.round(Math.max(88, Math.min(sim.width - 88, target.x * sim.width)));
+            const py = Math.round(Math.max(110, Math.min(sim.height - 110, target.y * sim.height - 16)));
+            const sig = `ship:${px}:${py}:${sim.width}:${sim.height}:${target.word}`;
+            if (sig !== lastTutSigRef.current) {
+              lastTutSigRef.current = sig;
+              setTutorialSpot({ x: px, y: py, w: 150, h: 100, vw: sim.width, vh: sim.height, word: target.word });
+            }
+          }
+        } else if (tutStepRef.current === 'shield_boss' && shieldHudRef.current && containerRef.current) {
+          const cRect = containerRef.current.getBoundingClientRect();
+          const sRect = shieldHudRef.current.getBoundingClientRect();
+          const x = Math.round(sRect.left - cRect.left - 8);
+          const y = Math.round(sRect.top - cRect.top - 8);
+          const w = Math.round(sRect.width + 16);
+          const h = Math.round(sRect.height + 16);
+          const sig = `shield:${x}:${y}:${w}:${h}:${sim.width}:${sim.height}`;
+          if (sig !== lastTutSigRef.current) {
+            lastTutSigRef.current = sig;
+            setTutorialSpot({ x, y, w, h, vw: sim.width, vh: sim.height });
+          }
+        }
+      } else if (lastTutSigRef.current !== '') {
+        lastTutSigRef.current = '';
+        setTutorialSpot(null);
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -1128,6 +1260,13 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
             spawnExplosion(tx, ty, target.kind === 'cruiser' ? 'medium' : 'small');
             hyperWarpAudio.playExplosion(target.kind === 'cruiser' ? 'medium' : 'small');
           }
+          if (tutStepRef.current === 'type_ship') {
+            markTypingTutorialSeen('earth_defense');
+            tutStepRef.current = 'none';
+            lastTutSigRef.current = '';
+            setTutorialStep('none');
+            setTutorialSpot(null);
+          }
         }
       }
 
@@ -1145,6 +1284,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
       if (repairTimerRef.current) window.clearTimeout(repairTimerRef.current);
       if (errorShakeTimerRef.current) window.clearTimeout(errorShakeTimerRef.current);
+      if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
     };
   }, []);
 
@@ -1292,7 +1432,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
         {/* Right: Planetary Shield Integrity + Single Gear Settings Button */}
         <div className="flex items-center gap-3 pointer-events-auto relative">
           {(phase === 'playing' || phase === 'paused') && (
-            <div className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-800/90 px-3 py-1.5 rounded-lg">
+            <div ref={shieldHudRef} className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-800/90 px-3 py-1.5 rounded-lg">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Khiên
               </span>
@@ -1336,6 +1476,13 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
                 </span>
               )}
             </div>
+          )}
+
+          {phase === 'playing' && (
+            <TypingTutorialReplayButton
+              onClick={handleOpenTutorial}
+              title="Xem lại hướng dẫn Bảo Vệ Trái Đất"
+            />
           )}
 
           {/* Single Consolidated Gear Settings / Pause Button */}
@@ -1592,6 +1739,41 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
           </div>
         </div>
       )}
+
+      {/* Direct In-Game Spotlight Tutorial */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <TypingSpotlightTutorial
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          preferredDock={tutorialStep === 'type_ship' ? 'bottom' : 'center-top'}
+          spotlights={
+            tutorialStep === 'type_ship'
+              ? [{ kind: 'circle', x: tutorialSpot.x, y: tutorialSpot.y, r: 82, color: '#38bdf8' }]
+              : [{ kind: 'rect', x: tutorialSpot.x, y: tutorialSpot.y, w: tutorialSpot.w, h: tutorialSpot.h, rx: 10, color: '#fbbf24' }]
+          }
+          keyIcon={tutorialStep === 'type_ship' ? 'letters' : 'shield'}
+          keyHintText={tutorialStep === 'type_ship' ? (tutorialSpot.word?.[0] ?? 'A').toUpperCase() : undefined}
+          title={
+            tutorialStep === 'type_ship'
+              ? 'Gõ từ trên tàu để bắn plasma'
+              : 'Boss Chiến Hạm đã xuất hiện!'
+          }
+          subtitle={
+            tutorialStep === 'type_ship'
+              ? `Gõ "${tutorialSpot.word || 'từ mẫu'}" để tiêu diệt tàu địch trước khi chạm lá chắn Trái Đất.`
+              : 'Boss có nhiều lớp giáp — gõ liên tiếp từng từ để hạ gục và hồi +1 Khiên!'
+          }
+          badgeLabel={tutorialStep === 'type_ship' ? 'Bước 1/1' : 'Khả dụng ngay'}
+          stepIndex={1}
+          totalSteps={1}
+          accent={tutorialStep === 'type_ship' ? 'sky' : 'amber'}
+          nextLabel="Đã hiểu"
+          onNext={handleAdvanceTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="sky" />}
     </div>
   );
 };

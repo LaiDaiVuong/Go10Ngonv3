@@ -14,6 +14,16 @@ import {
   renderMechScene,
 } from '../utils/mechCanvasRenderer';
 import { hyperWarpAudio } from '../utils/hyperWarpAudio';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialToast,
+  TypingTutorialReplayButton,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
 
 interface DinoGameProps {
   onExit: () => void;
@@ -312,6 +322,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const armorHudRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<MechSimulation>(createInitialSim());
   const labelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const phaseRef = useRef<GamePhase>(phase);
@@ -319,6 +330,26 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
   const highScoresRef = useRef<Record<DifficultyKey, number>>(highScores);
   const bannerTimerRef = useRef<number | null>(null);
   const errorTimerRef = useRef<number | null>(null);
+  const tutStepRef = useRef<'none' | 'type_drone' | 'armor_walker'>('none');
+  const lastTutSigRef = useRef('');
+  const tutToastTimerRef = useRef<number | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<'none' | 'type_drone' | 'armor_walker'>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    vw: number;
+    vh: number;
+    word?: string;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    tutToastTimerRef.current = window.setTimeout(() => setTutorialToast(null), 2600);
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -518,6 +549,11 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
         sim.walkerActive = true;
         hyperWarpAudio.playBossAlert();
         showBanner('CẢNH BÁO: ROBOT NHỆN HẠNG NẶNG XUẤT HIỆN', 2800);
+        if (!hasSeenTypingFeature('mech', 'boss') && tutStepRef.current === 'none') {
+          tutStepRef.current = 'armor_walker';
+          lastTutSigRef.current = '';
+          setTutorialStep('armor_walker');
+        }
         syncLabels();
         syncHud();
         return;
@@ -606,11 +642,69 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
       setIsNewRecord(false);
       setSettingsOpen(false);
       setLabels([]);
+      lastTutSigRef.current = '';
+      resetTypingTutorial('mech');
+      if (!hasSeenTypingTutorial('mech')) {
+        tutStepRef.current = 'type_drone';
+        setTutorialStep('type_drone');
+        setTutorialSpot(null);
+        fresh.spawnTimer = 0.05;
+      } else {
+        tutStepRef.current = 'none';
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
       setPhase('playing');
       syncHud({ banner: null });
     },
     [syncHud]
   );
+
+  const handleSkipTutorial = useCallback(() => {
+    if (tutStepRef.current === 'armor_walker') {
+      markTypingFeatureSeen('mech', 'boss');
+    } else {
+      markTypingTutorialSeen('mech');
+    }
+    tutStepRef.current = 'none';
+    lastTutSigRef.current = '';
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleAdvanceTutorial = useCallback(() => {
+    if (tutStepRef.current === 'armor_walker') {
+      markTypingFeatureSeen('mech', 'boss');
+      tutStepRef.current = 'none';
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      showTutorialToast('Hạ Robot Nhện để hồi +1 Giáp!');
+    } else if (tutStepRef.current === 'type_drone') {
+      markTypingTutorialSeen('mech');
+      tutStepRef.current = 'none';
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+    }
+  }, [showTutorialToast]);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
+    if (simRef.current.walkerActive) {
+      tutStepRef.current = 'armor_walker';
+      lastTutSigRef.current = '';
+      setTutorialStep('armor_walker');
+      return;
+    }
+    if (simRef.current.enemies.length === 0) {
+      spawnEnemy(false);
+    }
+    tutStepRef.current = 'type_drone';
+    lastTutSigRef.current = '';
+    setTutorialStep('type_drone');
+    setTutorialSpot(null);
+  }, [spawnEnemy]);
 
   const returnToMenu = useCallback(() => {
     const sim = simRef.current;
@@ -771,19 +865,22 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
 
         // Active Gameplay Step
         if (currentPhase === 'playing') {
-          sim.spawnTimer -= dt;
-          if (sim.spawnTimer <= 0) {
-            if (!sim.walkerActive && sim.killsSinceWalker >= cfg.walkerThreshold) {
-              spawnEnemy(true);
-              sim.spawnTimer = 2.4;
-            } else {
-              const cap = sim.walkerActive
-                ? Math.max(2, Math.floor(cfg.maxEnemies * 0.55))
-                : cfg.maxEnemies;
-              if (sim.enemies.length < cap) {
-                spawnEnemy(false);
+          const tutPaused = tutStepRef.current !== 'none';
+          if (!tutPaused || sim.enemies.length === 0) {
+            sim.spawnTimer -= dt;
+            if (sim.spawnTimer <= 0) {
+              if (!sim.walkerActive && sim.killsSinceWalker >= cfg.walkerThreshold) {
+                spawnEnemy(true);
+                sim.spawnTimer = 2.4;
+              } else {
+                const cap = sim.walkerActive
+                  ? Math.max(2, Math.floor(cfg.maxEnemies * 0.55))
+                  : cfg.maxEnemies;
+                if (sim.enemies.length < cap) {
+                  spawnEnemy(false);
+                }
+                sim.spawnTimer = cfg.spawnInterval * (sim.walkerActive ? 1.55 : 1);
               }
-              sim.spawnTimer = cfg.spawnInterval * (sim.walkerActive ? 1.55 : 1);
             }
           }
 
@@ -796,7 +893,11 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
             e.hitFlash = Math.max(0, e.hitFlash - dt * 6.5);
             e.errorPulse = Math.max(0, e.errorPulse - dt * 5);
 
-            e.x -= e.speed * dt;
+            if (tutPaused) {
+              if (e.x > 0.64) e.x -= Math.max(0.16, e.speed * 1.3) * dt;
+            } else {
+              e.x -= e.speed * dt;
+            }
             if (e.kind === 'mine') {
               e.rollAngle -= e.speed * 18 * dt;
             } else if (e.kind === 'drone') {
@@ -814,7 +915,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
             const ey = e.y * sim.height;
             const hitMargin = e.kind === 'walker' ? 28 : 14;
 
-            if (ex - hitMargin <= collisionX) {
+            if (!tutPaused && ex - hitMargin <= collisionX) {
               armorHit = true;
               sim.armor = Math.max(0, sim.armor - 1);
               sim.combo = 0;
@@ -904,6 +1005,37 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
           el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
           el.style.opacity = e.x > 1.03 ? '0' : '1';
         }
+      }
+
+      // Emit real-time spotlight coords for opening tutorial
+      if (currentPhase === 'playing' && tutStepRef.current !== 'none' && sim.width > 0 && sim.height > 0) {
+        if (tutStepRef.current === 'type_drone') {
+          const target = sim.enemies[0];
+          if (target) {
+            const px = Math.round(Math.max(88, Math.min(sim.width - 88, target.x * sim.width)));
+            const py = Math.round(Math.max(110, Math.min(sim.height - 110, target.y * sim.height - 20)));
+            const sig = `drone:${px}:${py}:${sim.width}:${sim.height}:${target.word}`;
+            if (sig !== lastTutSigRef.current) {
+              lastTutSigRef.current = sig;
+              setTutorialSpot({ x: px, y: py, w: 150, h: 110, vw: sim.width, vh: sim.height, word: target.word });
+            }
+          }
+        } else if (tutStepRef.current === 'armor_walker' && armorHudRef.current && containerRef.current) {
+          const cRect = containerRef.current.getBoundingClientRect();
+          const aRect = armorHudRef.current.getBoundingClientRect();
+          const x = Math.round(aRect.left - cRect.left - 8);
+          const y = Math.round(aRect.top - cRect.top - 8);
+          const w = Math.round(aRect.width + 16);
+          const h = Math.round(aRect.height + 16);
+          const sig = `armor:${x}:${y}:${w}:${h}:${sim.width}:${sim.height}`;
+          if (sig !== lastTutSigRef.current) {
+            lastTutSigRef.current = sig;
+            setTutorialSpot({ x, y, w, h, vw: sim.width, vh: sim.height });
+          }
+        }
+      } else if (lastTutSigRef.current !== '') {
+        lastTutSigRef.current = '';
+        setTutorialSpot(null);
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -1100,6 +1232,13 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
               maxLife: 0.82,
             });
           }
+          if (tutStepRef.current === 'type_drone') {
+            markTypingTutorialSeen('mech');
+            tutStepRef.current = 'none';
+            lastTutSigRef.current = '';
+            setTutorialStep('none');
+            setTutorialSpot(null);
+          }
         }
       }
 
@@ -1115,6 +1254,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
     return () => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
       if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current);
+      if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
     };
   }, []);
 
@@ -1246,7 +1386,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
         {/* Right: Mech Armor Integrity + Single Gear Settings Button */}
         <div className="flex items-center gap-3 pointer-events-auto relative">
           {(phase === 'playing' || phase === 'paused') && (
-            <div className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-800/90 px-3 py-1.5 rounded-lg">
+            <div ref={armorHudRef} className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-800/90 px-3 py-1.5 rounded-lg">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Giáp
               </span>
@@ -1293,6 +1433,13 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
                 </span>
               )}
             </div>
+          )}
+
+          {phase === 'playing' && (
+            <TypingTutorialReplayButton
+              onClick={handleOpenTutorial}
+              title="Xem lại hướng dẫn Chiến Binh Mech"
+            />
           )}
 
           {/* Single Consolidated Gear Settings / Pause Button */}
@@ -1539,6 +1686,41 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
           </div>
         </div>
       )}
+
+      {/* Direct In-Game Spotlight Tutorial */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <TypingSpotlightTutorial
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          preferredDock={tutorialStep === 'type_drone' ? 'bottom' : 'center-top'}
+          spotlights={
+            tutorialStep === 'type_drone'
+              ? [{ kind: 'circle', x: tutorialSpot.x, y: tutorialSpot.y, r: 84, color: '#22d3ee' }]
+              : [{ kind: 'rect', x: tutorialSpot.x, y: tutorialSpot.y, w: tutorialSpot.w, h: tutorialSpot.h, rx: 10, color: '#fbbf24' }]
+          }
+          keyIcon={tutorialStep === 'type_drone' ? 'letters' : 'shield'}
+          keyHintText={tutorialStep === 'type_drone' ? (tutorialSpot.word?.[0] ?? 'A').toUpperCase() : undefined}
+          title={
+            tutorialStep === 'type_drone'
+              ? 'Gõ từ để Mech khai hỏa'
+              : 'Boss Robot Nhện đã xuất hiện!'
+          }
+          subtitle={
+            tutorialStep === 'type_drone'
+              ? `Gõ "${tutorialSpot.word || 'từ mẫu'}" để bắn hạ drone/mìn trước khi chạm vào Mech.`
+              : 'Robot Nhện có nhiều lớp giáp — tiêu diệt Boss để hồi +1 Giáp cho Mech!'
+          }
+          badgeLabel={tutorialStep === 'type_drone' ? 'Bước 1/1' : 'Khả dụng ngay'}
+          stepIndex={1}
+          totalSteps={1}
+          accent={tutorialStep === 'type_drone' ? 'cyan' : 'amber'}
+          nextLabel="Đã hiểu"
+          onNext={handleAdvanceTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="cyan" />}
     </div>
   );
 };

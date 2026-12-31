@@ -13,6 +13,16 @@ import {
   renderBubbleScene,
 } from '../utils/bubbleCanvasRenderer';
 import { bubbleAudio } from '../utils/bubbleAudio';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialToast,
+  TypingTutorialReplayButton,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
 
 interface BubbleGameProps {
   onExit: () => void;
@@ -250,6 +260,32 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
   const phaseRef = useRef<GamePhase>(phase);
   const difficultyRef = useRef<DifficultyKey>(difficulty);
   const highScoresRef = useRef<Record<DifficultyKey, number>>(highScores);
+  const tutStepRef = useRef<'none' | 'pop_normal' | 'pop_golden'>('none');
+  const tutBubbleIdRef = useRef<number | null>(null);
+  const lastTutSigRef = useRef('');
+  const tutToastTimerRef = useRef<number | null>(null);
+  const [tutorialStep, setTutorialStep] = useState<'none' | 'pop_normal' | 'pop_golden'>('none');
+  const [tutorialSpot, setTutorialSpot] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    vw: number;
+    vh: number;
+    word?: string;
+  } | null>(null);
+  const [tutorialToast, setTutorialToast] = useState<string | null>(null);
+
+  const showTutorialToast = useCallback((msg: string) => {
+    setTutorialToast(msg);
+    if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    tutToastTimerRef.current = window.setTimeout(() => setTutorialToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (tutToastTimerRef.current) window.clearTimeout(tutToastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -425,6 +461,12 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
     };
 
     sim.bubbles.push(bubble);
+    if (isGolden && !hasSeenTypingFeature('bubble', 'golden') && tutStepRef.current === 'none') {
+      tutStepRef.current = 'pop_golden';
+      tutBubbleIdRef.current = bubble.id;
+      lastTutSigRef.current = '';
+      setTutorialStep('pop_golden');
+    }
     syncLabels();
   }, [syncLabels]);
 
@@ -472,11 +514,107 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
       setIsNewRecord(false);
       setSettingsOpen(false);
       setLabels([]);
+      lastTutSigRef.current = '';
+      resetTypingTutorial('bubble');
+      if (!hasSeenTypingTutorial('bubble')) {
+        tutStepRef.current = 'pop_normal';
+        tutBubbleIdRef.current = null;
+        setTutorialStep('pop_normal');
+        setTutorialSpot(null);
+        fresh.spawnTimer = 0.05;
+      } else {
+        tutStepRef.current = 'none';
+        tutBubbleIdRef.current = null;
+        setTutorialStep('none');
+        setTutorialSpot(null);
+      }
       setPhase('playing');
       syncHud();
     },
     [syncHud]
   );
+
+  const spawnTutorialGoldenBubble = useCallback(() => {
+    const sim = simRef.current;
+    const cfg = DIFFICULTIES[difficultyRef.current];
+    const used = new Set(sim.bubbles.map((b) => b.word[0]));
+    const pool = CLEAN_WORDS.filter((w) => w.length >= 3 && w.length <= 5 && !used.has(w[0]));
+    const word = (pool[Math.floor(Math.random() * pool.length)] ?? 'gold');
+    const id = sim.nextId++;
+    sim.bubbles.push({
+      id,
+      word,
+      typedIndex: 0,
+      x: 0.5,
+      baseX: 0.5,
+      y: 0.66,
+      radius: 58,
+      speed: cfg.baseSpeed * 0.55,
+      wobbleAmp: 0.015,
+      wobbleFreq: 1.2,
+      wobblePhase: 0,
+      breathPhase: 0,
+      palette: 'golden',
+      isGolden: true,
+      hitPulse: 0,
+      errorPulse: 0,
+    });
+    tutBubbleIdRef.current = id;
+    syncLabels();
+  }, [syncLabels]);
+
+  const handleSkipTutorial = useCallback(() => {
+    if (tutStepRef.current === 'pop_golden') {
+      markTypingFeatureSeen('bubble', 'golden');
+    } else {
+      markTypingTutorialSeen('bubble');
+    }
+    tutStepRef.current = 'none';
+    tutBubbleIdRef.current = null;
+    lastTutSigRef.current = '';
+    setTutorialStep('none');
+    setTutorialSpot(null);
+  }, []);
+
+  const handleAdvanceTutorial = useCallback(() => {
+    if (tutStepRef.current === 'pop_golden') {
+      markTypingFeatureSeen('bubble', 'golden');
+      tutStepRef.current = 'none';
+      tutBubbleIdRef.current = null;
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+      showTutorialToast('Bong bóng Vàng cho ×2 điểm và hồi +1 mạng!');
+    } else if (tutStepRef.current === 'pop_normal') {
+      markTypingTutorialSeen('bubble');
+      tutStepRef.current = 'none';
+      tutBubbleIdRef.current = null;
+      lastTutSigRef.current = '';
+      setTutorialStep('none');
+      setTutorialSpot(null);
+    }
+  }, [showTutorialToast]);
+
+  const handleOpenTutorial = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
+    const existingGolden = simRef.current.bubbles.find((b) => b.isGolden);
+    if (existingGolden) {
+      tutStepRef.current = 'pop_golden';
+      tutBubbleIdRef.current = existingGolden.id;
+      lastTutSigRef.current = '';
+      setTutorialStep('pop_golden');
+      setTutorialSpot(null);
+      return;
+    }
+    if (simRef.current.bubbles.length === 0) {
+      spawnBubble();
+    }
+    tutStepRef.current = 'pop_normal';
+    tutBubbleIdRef.current = simRef.current.bubbles[0]?.id ?? null;
+    lastTutSigRef.current = '';
+    setTutorialStep('pop_normal');
+    setTutorialSpot(null);
+  }, [spawnBubble]);
 
   const returnToMenu = useCallback(() => {
     const sim = simRef.current;
@@ -585,11 +723,21 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
         if (currentPhase === 'playing') {
           const cfg = DIFFICULTIES[difficultyRef.current];
 
-          sim.spawnTimer -= dt;
-          if (sim.spawnTimer <= 0) {
-            spawnBubble();
-            const paceScale = Math.max(0.68, 1 - sim.popped * 0.0055);
-            sim.spawnTimer = cfg.spawnInterval * paceScale;
+          const tutPaused = tutStepRef.current !== 'none';
+          if (!tutPaused || sim.bubbles.length === 0) {
+            sim.spawnTimer -= dt;
+            if (sim.spawnTimer <= 0) {
+              if (tutStepRef.current === 'pop_golden') {
+                spawnTutorialGoldenBubble();
+              } else {
+                spawnBubble();
+                if (tutStepRef.current === 'pop_normal' && sim.bubbles.length > 0) {
+                  tutBubbleIdRef.current = sim.bubbles[0].id;
+                }
+              }
+              const paceScale = Math.max(0.68, 1 - sim.popped * 0.0055);
+              sim.spawnTimer = cfg.spawnInterval * paceScale;
+            }
           }
 
           let labelsChanged = false;
@@ -599,7 +747,15 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
             const b = sim.bubbles[i];
             const prevNear = b.y < 0.22;
 
-            b.y -= b.speed * dt;
+            if (tutPaused) {
+              // Keep guided bubbles floating cleanly in the middle of the lagoon
+              const stopY = tutStepRef.current === 'pop_golden' ? 0.52 : 0.58;
+              if (b.y > stopY) {
+                b.y -= Math.max(0.14, b.speed * 1.4) * dt;
+              }
+            } else {
+              b.y -= b.speed * dt;
+            }
             const sway = Math.sin(sim.elapsed * b.wobbleFreq + b.wobblePhase) * b.wobbleAmp;
             b.x = Math.max(0.08, Math.min(0.92, b.baseX + sway));
             b.hitPulse = Math.max(0, b.hitPulse - dt * 5.5);
@@ -610,9 +766,9 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
               labelsChanged = true;
             }
 
-            // Check if bubble reached the top water surface boundary
+            // Check if bubble reached the top water surface boundary (safe during tutorial)
             const topEdgePx = b.y * sim.height - b.radius * 0.4;
-            if (topEdgePx <= 12) {
+            if (!tutPaused && topEdgePx <= 12) {
               escapedAny = true;
               labelsChanged = true;
               const escapePx = b.x * sim.width;
@@ -683,12 +839,33 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
         }
       }
 
+      // Emit real-time spotlight coords around active tutorial bubble
+      if (currentPhase === 'playing' && tutStepRef.current !== 'none' && sim.width > 0 && sim.height > 0) {
+        const target =
+          sim.bubbles.find((b) => b.id === tutBubbleIdRef.current) ||
+          (tutStepRef.current === 'pop_golden' ? sim.bubbles.find((b) => b.isGolden) : sim.bubbles[0]);
+        if (target) {
+          tutBubbleIdRef.current = target.id;
+          const px = Math.round(Math.max(76, Math.min(sim.width - 76, target.x * sim.width)));
+          const py = Math.round(Math.max(96, Math.min(sim.height - 96, target.y * sim.height)));
+          const r = Math.round(Math.max(70, target.radius + 24));
+          const sig = `${tutStepRef.current}:${px}:${py}:${r}:${target.word}:${sim.width}:${sim.height}`;
+          if (sig !== lastTutSigRef.current) {
+            lastTutSigRef.current = sig;
+            setTutorialSpot({ x: px, y: py, r, vw: sim.width, vh: sim.height, word: target.word });
+          }
+        }
+      } else if (lastTutSigRef.current !== '') {
+        lastTutSigRef.current = '';
+        setTutorialSpot(null);
+      }
+
       rafId = window.requestAnimationFrame(frame);
     };
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [spawnBubble, syncHud, syncLabels, triggerGameOver]);
+  }, [spawnBubble, spawnTutorialGoldenBubble, syncHud, syncLabels, triggerGameOver]);
 
   // Direct Global Typing + Backspace + ESC Pause Handler
   useEffect(() => {
@@ -808,6 +985,23 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
         const idx = sim.bubbles.findIndex((b) => b.id === target!.id);
         if (idx !== -1) sim.bubbles.splice(idx, 1);
         sim.lockedBubbleId = null;
+
+        if (tutStepRef.current === 'pop_normal') {
+          markTypingTutorialSeen('bubble');
+          tutStepRef.current = 'none';
+          tutBubbleIdRef.current = null;
+          lastTutSigRef.current = '';
+          setTutorialStep('none');
+          setTutorialSpot(null);
+        } else if (tutStepRef.current === 'pop_golden' && target.isGolden) {
+          markTypingFeatureSeen('bubble', 'golden');
+          tutStepRef.current = 'none';
+          tutBubbleIdRef.current = null;
+          lastTutSigRef.current = '';
+          setTutorialStep('none');
+          setTutorialSpot(null);
+          showTutorialToast('Tuyệt vời! Ưu tiên bong bóng Vàng để nhân đôi điểm & hồi mạng!');
+        }
       } else {
         bubbleAudio.playKeyPlink(sim.combo);
       }
@@ -818,7 +1012,7 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [spawnPopVfx, syncHud, syncLabels]);
+  }, [showTutorialToast, spawnPopVfx, spawnTutorialGoldenBubble, syncHud, syncLabels]);
 
   const currentDiffCfg = DIFFICULTIES[difficulty];
   const livesStatusLabel =
@@ -978,6 +1172,13 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
                 </span>
               )}
             </div>
+          )}
+
+          {phase === 'playing' && (
+            <TypingTutorialReplayButton
+              onClick={handleOpenTutorial}
+              title="Xem lại hướng dẫn Bong Bóng"
+            />
           )}
 
           {/* Single Consolidated Gear Settings / Pause Button */}
@@ -1208,6 +1409,45 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
           </div>
         </div>
       )}
+
+      {/* Direct In-Game Spotlight Tutorial */}
+      {phase === 'playing' && tutorialStep !== 'none' && tutorialSpot && (
+        <TypingSpotlightTutorial
+          viewportWidth={tutorialSpot.vw}
+          viewportHeight={tutorialSpot.vh}
+          preferredDock="bottom"
+          spotlights={[
+            {
+              kind: 'circle',
+              x: tutorialSpot.x,
+              y: tutorialSpot.y,
+              r: tutorialSpot.r,
+              color: tutorialStep === 'pop_golden' ? '#fbbf24' : '#22d3ee',
+            },
+          ]}
+          keyIcon="letters"
+          keyHintText={(tutorialSpot.word?.[0] ?? 'A').toUpperCase()}
+          title={
+            tutorialStep === 'pop_normal'
+              ? 'Gõ từ để làm vỡ bong bóng'
+              : 'Bong bóng Vàng đã xuất hiện!'
+          }
+          subtitle={
+            tutorialStep === 'pop_normal'
+              ? `Gõ "${tutorialSpot.word || 'từ mẫu'}" trước khi bong bóng nổi lên khỏi mặt nước.`
+              : `Gõ "${tutorialSpot.word || 'vàng'}" để nhận ×2 điểm thưởng và hồi +1 mạng nếu đang thiếu!`
+          }
+          badgeLabel={tutorialStep === 'pop_normal' ? 'Bước 1/1' : 'Khả dụng ngay'}
+          stepIndex={1}
+          totalSteps={1}
+          accent={tutorialStep === 'pop_normal' ? 'cyan' : 'amber'}
+          nextLabel="Đã hiểu"
+          onNext={handleAdvanceTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
+      {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="amber" />}
     </div>
   );
 };

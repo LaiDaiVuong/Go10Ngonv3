@@ -24,6 +24,18 @@ import {
   renderZombieScene,
 } from '../utils/zombieCanvasRenderer';
 import { hyperWarpAudio } from '../utils/hyperWarpAudio';
+import {
+  TypingSpotlightTutorial,
+  TypingTutorialReplayButton,
+  TypingTutorialToast,
+  hasSeenTypingTutorial,
+  markTypingTutorialSeen,
+  hasSeenTypingFeature,
+  markTypingFeatureSeen,
+  resetTypingTutorial,
+} from './TypingSpotlightTutorial';
+
+type ZombieTutStep = 'none' | 'regular_ammo' | 'special_slot' | 'nuclear_slot';
 
 interface ZombieDefenseGameProps {
   onExit: () => void;
@@ -591,6 +603,119 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const regularRackRef = useRef<HTMLDivElement | null>(null);
+  const specialSlotRef = useRef<HTMLDivElement | null>(null);
+  const nuclearSlotRef = useRef<HTMLDivElement | null>(null);
+
+  const [tutStep, setTutStep] = useState<ZombieTutStep>('none');
+  const tutStepRef = useRef<ZombieTutStep>('none');
+  const tutPreviewActiveRef = useRef(false);
+  const tutResumeTimerRef = useRef<number | null>(null);
+  const [tutToast, setTutToast] = useState<string | null>(null);
+  const [tutLayout, setTutLayout] = useState<{
+    vw: number;
+    vh: number;
+    regularRect: { x: number; y: number; w: number; h: number } | null;
+    specialRect: { x: number; y: number; w: number; h: number } | null;
+    nuclearRect: { x: number; y: number; w: number; h: number } | null;
+  }>({
+    vw: 1280,
+    vh: 720,
+    regularRect: null,
+    specialRect: null,
+    nuclearRect: null,
+  });
+
+  const clearTutPreview = useCallback(() => {
+    if (tutResumeTimerRef.current !== null) {
+      window.clearTimeout(tutResumeTimerRef.current);
+      tutResumeTimerRef.current = null;
+    }
+    tutPreviewActiveRef.current = false;
+  }, []);
+
+  const setTutorialStep = useCallback((next: ZombieTutStep) => {
+    tutStepRef.current = next;
+    setTutStep(next);
+  }, []);
+
+  useEffect(() => {
+    return () => clearTutPreview();
+  }, [clearTutPreview]);
+
+  const measureTutorialLayout = useCallback(() => {
+    const container = containerRef.current;
+    const cRect = container?.getBoundingClientRect();
+    if (!cRect) return;
+    const toRel = (el: HTMLElement | null) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        x: r.left - cRect.left - 5,
+        y: r.top - cRect.top - 5,
+        w: r.width + 10,
+        h: r.height + 10,
+      };
+    };
+    setTutLayout({
+      vw: Math.max(320, Math.round(cRect.width)),
+      vh: Math.max(240, Math.round(cRect.height)),
+      regularRect: toRel(regularRackRef.current),
+      specialRect: toRel(specialSlotRef.current),
+      nuclearRect: toRel(nuclearSlotRef.current),
+    });
+  }, []);
+
+  const showTutToast = useCallback((msg: string) => {
+    setTutToast(msg);
+    window.setTimeout(() => {
+      setTutToast((prev) => (prev === msg ? null : prev));
+    }, 2400);
+  }, []);
+
+  const finishTutorial = useCallback(
+    (msg?: string) => {
+      clearTutPreview();
+      if (tutStepRef.current === 'nuclear_slot') {
+        markTypingFeatureSeen('zombie', 'nuclear');
+      } else if (tutStepRef.current === 'special_slot') {
+        markTypingFeatureSeen('zombie', 'special');
+      } else {
+        markTypingTutorialSeen('zombie');
+      }
+      setTutorialStep('none');
+      if (msg) showTutToast(msg);
+    },
+    [clearTutPreview, setTutorialStep, showTutToast]
+  );
+
+  const replayTutorial = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
+    const sim = simRef.current;
+    const nuc = sim.ammo.find((s) => s.isNuclear);
+    const sp = sim.ammo.find((s) => s.isSpecial);
+    if (nuc && nuc.status === 'ready') {
+      setTutorialStep('nuclear_slot');
+    } else if (sp && sp.status === 'ready') {
+      setTutorialStep('special_slot');
+    } else {
+      setTutorialStep('regular_ammo');
+    }
+    window.requestAnimationFrame(measureTutorialLayout);
+  }, [measureTutorialLayout, setTutorialStep]);
+
+  useEffect(() => {
+    if (tutStep === 'none') return;
+    const onResize = () => measureTutorialLayout();
+    measureTutorialLayout();
+    const id = window.setTimeout(measureTutorialLayout, 120);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [tutStep, measureTutorialLayout]);
   const simRef = useRef<ZombieSimulation>(createInitialSim());
   const phaseRef = useRef<GamePhase>(phase);
   const difficultyRef = useRef<DifficultyKey>(difficulty);
@@ -827,6 +952,48 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       slot.reloadProgress = 0;
       slot.typedIndex = 0;
 
+      // Clear dark spotlight overlay immediately when firing a guided weapon so the player sees the firepower clearly
+      if (slot.isNuclear && tutStepRef.current === 'nuclear_slot') {
+        markTypingFeatureSeen('zombie', 'nuclear');
+        clearTutPreview();
+        tutPreviewActiveRef.current = true;
+        setTutorialStep('none');
+        tutResumeTimerRef.current = window.setTimeout(() => {
+          tutResumeTimerRef.current = null;
+          tutPreviewActiveRef.current = false;
+        }, 2000);
+      } else if (slot.isSpecial && tutStepRef.current === 'special_slot') {
+        markTypingFeatureSeen('zombie', 'special');
+        clearTutPreview();
+        tutPreviewActiveRef.current = true;
+        setTutorialStep('none');
+        tutResumeTimerRef.current = window.setTimeout(() => {
+          tutResumeTimerRef.current = null;
+          tutPreviewActiveRef.current = false;
+          if (phaseRef.current !== 'playing') return;
+          const nucReady = simRef.current.ammo.some((s) => s.isNuclear && s.status === 'ready');
+          if (nucReady && !hasSeenTypingFeature('zombie', 'nuclear') && tutStepRef.current === 'none') {
+            setTutorialStep('nuclear_slot');
+            window.requestAnimationFrame(measureTutorialLayout);
+          }
+        }, 1600);
+      } else if (!slot.isSpecial && !slot.isNuclear && tutStepRef.current === 'regular_ammo') {
+        markTypingTutorialSeen('zombie');
+        clearTutPreview();
+        tutPreviewActiveRef.current = true;
+        setTutorialStep('none');
+        tutResumeTimerRef.current = window.setTimeout(() => {
+          tutResumeTimerRef.current = null;
+          tutPreviewActiveRef.current = false;
+          if (phaseRef.current !== 'playing') return;
+          const specialReady = simRef.current.ammo.some((s) => s.isSpecial && s.status === 'ready');
+          if (specialReady && !hasSeenTypingFeature('zombie', 'special') && tutStepRef.current === 'none') {
+            setTutorialStep('special_slot');
+            window.requestAnimationFrame(measureTutorialLayout);
+          }
+        }, 1150);
+      }
+
       // NUCLEAR MISSILE SLOT: Curved high-arc launch from side launcher onto densest zombie cluster!
       if (slot.isNuclear) {
         slot.reloadDuration = NUCLEAR_RELOAD_SECONDS;
@@ -1056,7 +1223,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
 
       syncAmmoView();
     },
-    [showBanner, spawnBurst, switchTurretWeapon, syncAmmoView]
+    [clearTutPreview, measureTutorialLayout, setTutorialStep, showBanner, spawnBurst, switchTurretWeapon, syncAmmoView]
   );
 
   const triggerGameOver = useCallback(() => {
@@ -1097,7 +1264,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       fresh.rain = prevRain;
       fresh.barricadeHp = cfg.barricadeHp;
       fresh.maxBarricadeHp = cfg.barricadeHp;
-      fresh.spawnTimer = 0.55;
+      fresh.spawnTimer = 0.35;
       simRef.current = fresh;
 
       setIsNewRecord(false);
@@ -1105,8 +1272,11 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       setAmmoView(fresh.ammo.map((s) => ({ ...s })));
       setPhase('playing');
       syncHud({ banner: null });
+      clearTutPreview();
+      resetTypingTutorial('zombie');
+      setTutorialStep('none');
     },
-    [syncHud]
+    [clearTutPreview, measureTutorialLayout, setTutorialStep, syncHud]
   );
 
   const returnToMenu = useCallback(() => {
@@ -1401,9 +1571,22 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
                   slot.word = pickFiveWordPhrase(sim.ammo);
                   slot.reloadDuration = NUCLEAR_RELOAD_SECONDS;
                   slot.empowered = Math.random() < EMPOWERED_NUCLEAR_CHANCE;
+                  if (!hasSeenTypingFeature('zombie', 'nuclear') && tutStepRef.current === 'none' && !tutPreviewActiveRef.current) {
+                    setTutorialStep('nuclear_slot');
+                    window.requestAnimationFrame(measureTutorialLayout);
+                  }
                 } else if (slot.isSpecial) {
                   slot.word = pickTwoWordPhrase(sim.ammo);
                   slot.empowered = Math.random() < EMPOWERED_SPECIAL_CHANCE;
+                  if (
+                    hasSeenTypingTutorial('zombie') &&
+                    !hasSeenTypingFeature('zombie', 'special') &&
+                    tutStepRef.current === 'none' &&
+                    !tutPreviewActiveRef.current
+                  ) {
+                    setTutorialStep('special_slot');
+                    window.requestAnimationFrame(measureTutorialLayout);
+                  }
                 } else {
                   slot.type = getRandomBulletType();
                   slot.word = pickDistinctSingleWord(sim.ammo);
@@ -1424,10 +1607,13 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
             syncAmmoView();
           }
 
-          // 2. Spawn Zombies & Giant Boss
+          // 2. Spawn Zombies & Giant Boss (hold new spawns during tutorial or bright firepower preview)
+          const tutHold = tutStepRef.current !== 'none' || tutPreviewActiveRef.current;
           const activeBoss = sim.zombies.find((z) => z.kind === 'boss');
-          sim.spawnTimer -= dt;
-          if (!activeBoss && sim.spawnTimer <= 0) {
+          if (!tutHold) {
+            sim.spawnTimer -= dt;
+          }
+          if (!tutHold && !activeBoss && sim.spawnTimer <= 0) {
             if (sim.spawnsSinceBoss >= cfg.bossInterval) {
               const bossHp = Math.round((340 + sim.wave * 150) * cfg.hpMult);
               sim.zombies.push({
@@ -1486,12 +1672,25 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
             sim.spawnTimer = cfg.spawnInterval * waveFactor;
           }
 
-          // 3. Advance Zombies & Check Barricade Breach
+          // 3. Advance Zombies & Check Barricade Breach (freeze completely while tutorial is active)
           for (let i = sim.zombies.length - 1; i >= 0; i--) {
             const z = sim.zombies[i];
-            z.x -= z.speed * dt;
             z.damageFlash = Math.max(0, z.damageFlash - dt * 6);
 
+            if (tutHold) {
+              continue;
+            }
+            z.x -= z.speed * dt;
+
+            // Trigger basic shooting guide only once the first zombie is clearly visible on screen
+            if (
+              !hasSeenTypingTutorial('zombie') &&
+              z.x <= sim.width - 75
+            ) {
+              setTutorialStep('regular_ammo');
+              window.requestAnimationFrame(measureTutorialLayout);
+              continue;
+            }
             if (z.x - z.radius <= barricadeX + 10) {
               sim.barricadeHp = Math.max(0, sim.barricadeHp - 1);
               sim.barricadeHitFlash = 1.0;
@@ -2349,6 +2548,10 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
             </div>
           )}
 
+          {phase === 'playing' && (
+            <TypingTutorialReplayButton onClick={replayTutorial} />
+          )}
+
           {/* Single Gear Settings / Pause Button */}
           <button
             type="button"
@@ -2440,7 +2643,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
           </div>
 
           {/* 6 Regular Ammo Slots (with occasional Empowered Golden Rounds!) */}
-          <div className="flex-1 flex flex-col gap-1 overflow-y-auto min-h-0">
+          <div ref={regularRackRef} className="flex-1 flex flex-col gap-1 overflow-y-auto min-h-0">
             {regularAmmo.map((slot) => {
               const vis = BULLET_VISUALS[slot.type as BulletType];
               const isLoading = slot.status === 'reloading';
@@ -2537,6 +2740,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
 
               return (
                 <div
+                  ref={specialSlotRef}
                   className={`rounded-lg border p-1.5 transition-colors ${
                     isLoading
                       ? 'bg-stone-900/55 border-stone-800 opacity-70'
@@ -2626,6 +2830,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
 
               return (
                 <div
+                  ref={nuclearSlotRef}
                   className={`rounded-lg border p-1.5 transition-colors ${
                     isLoading
                       ? 'bg-stone-900/55 border-stone-800 opacity-75'
@@ -2899,6 +3104,92 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
           </div>
         </div>
       )}
+
+      {phase === 'playing' && tutStep !== 'none' && (() => {
+        const vw = tutLayout.vw;
+        const vh = tutLayout.vh;
+        if (tutStep === 'regular_ammo') {
+          const rect = tutLayout.regularRect ?? { x: 14, y: 92, w: 204, h: 310 };
+          const firstReady = regularAmmo.find((s) => s.status === 'ready') ?? regularAmmo[0];
+          const sampleWord = firstReady?.word ?? 'ban';
+          return (
+            <TypingSpotlightTutorial
+              spotlights={[{ kind: 'rect', x: rect.x, y: rect.y, w: rect.w, h: rect.h, rx: 14, color: '#34d399' }]}
+              viewportWidth={vw}
+              viewportHeight={vh}
+              preferredDock="center-top"
+              lockDock
+              keyIcon="letters"
+              keyHintText={sampleWord[0]?.toUpperCase() || 'A'}
+              title="Zombie xuất hiện! Gõ từ để bắn"
+              subtitle={`Zombie đang tạm dừng — gõ "${sampleWord}" (hoặc ô sáng bất kỳ) để bắn thẳng vào mục tiêu!`}
+              badgeLabel="Bước 1/1"
+              stepIndex={1}
+              totalSteps={1}
+              accent="emerald"
+              nextLabel="Đã hiểu"
+              onNext={() => {
+                markTypingTutorialSeen('zombie');
+                const spReady = simRef.current.ammo.some((s) => s.isSpecial && s.status === 'ready');
+                if (spReady && !hasSeenTypingFeature('zombie', 'special')) {
+                  setTutorialStep('special_slot');
+                  window.requestAnimationFrame(measureTutorialLayout);
+                } else {
+                  setTutorialStep('none');
+                }
+              }}
+              onSkip={() => finishTutorial()}
+            />
+          );
+        }
+        if (tutStep === 'special_slot') {
+          const rect = tutLayout.specialRect ?? { x: 14, y: vh - 220, w: 204, h: 86 };
+          const spPhrase = specialSlot?.word ?? '2 từ';
+          return (
+            <TypingSpotlightTutorial
+              spotlights={[{ kind: 'rect', x: rect.x, y: rect.y, w: rect.w, h: rect.h, rx: 14, color: '#fbbf24' }]}
+              viewportWidth={vw}
+              viewportHeight={vh}
+              preferredDock="center-top"
+              lockDock
+              keyIcon="combo_words"
+              title="Vũ khí đặc biệt đã sẵn sàng!"
+              subtitle={`Zombie đang tạm dừng — gõ "${spPhrase}" để xả Mưa Gatling / Tên Lửa quét góc phía trước!`}
+              badgeLabel="Khả dụng ngay"
+              stepIndex={1}
+              totalSteps={1}
+              accent="amber"
+              nextLabel="Đã hiểu"
+              onNext={() => finishTutorial('Gõ 2 từ để kích hoạt Mưa Đạn / Tên Lửa!')}
+              onSkip={() => finishTutorial()}
+            />
+          );
+        }
+        const nukeRect = tutLayout.nuclearRect ?? { x: 14, y: vh - 118, w: 204, h: 98 };
+        const nucPhrase = nuclearSlot?.word ?? '5 từ';
+        return (
+          <TypingSpotlightTutorial
+            spotlights={[{ kind: 'rect', x: nukeRect.x, y: nukeRect.y, w: nukeRect.w, h: nukeRect.h, rx: 14, color: '#fb7185' }]}
+            viewportWidth={vw}
+            viewportHeight={vh}
+            preferredDock="center-top"
+            lockDock
+            keyIcon="space_enter"
+            keyHintText="5 TỪ"
+            title="Tên Lửa Hạt Nhân đã sẵn sàng!"
+            subtitle={`Zombie đang tạm dừng — gõ "${nucPhrase}" để phóng hạt nhân hủy diệt toàn bản đồ!`}
+            badgeLabel="Khả dụng ngay"
+            stepIndex={1}
+            totalSteps={1}
+            accent="rose"
+            nextLabel="Đã hiểu"
+            onNext={() => finishTutorial('Tên Lửa Hạt Nhân sẵn sàng khai hỏa!')}
+            onSkip={() => finishTutorial()}
+          />
+        );
+      })()}
+
+      {tutToast && <TypingTutorialToast message={tutToast} accent="emerald" />}
     </div>
   );
 };
