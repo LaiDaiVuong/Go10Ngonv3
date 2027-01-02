@@ -21,13 +21,22 @@ import DualBladeGame from './components/DualBladeGame';
 import FishFrenzyGame from './components/FishFrenzyGame';
 import GuideModal from './components/GuideModal';
 import VietnamesePractice from './components/VietnamesePractice';
+import LandingPage from './components/LandingPage';
+import StarBurst from './components/StarBurst';
 import { InputMethod } from './utils/vietnameseTyping';
+import { passLesson, readProgress, saveProgress } from './utils/lessonProgress';
 
 type ViewMode = 'menu' | 'lessons' | 'game' | 'mouse_game' | 'practice';
 type GameType = 'rain' | 'shooter' | 'bubble' | 'dino' | 'expedition' | 'zombie' | null;
 
 const App: React.FC = () => {
-  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(LESSONS[0]);
+  const [progress, setProgress] = useState(readProgress);
+  const [paused, setPaused] = useState(() => {
+    try { return localStorage.getItem('go10ngon.pauseMotion') === 'yes'; } catch { return false; }
+  });
+  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(
+    () => LESSONS.find(l => !progress.passed.includes(l.id)) ?? LESSONS[0]
+  );
   const [mode, setMode] = useState<ViewMode>('menu');
   const [retryCount, setRetryCount] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -58,6 +67,11 @@ const App: React.FC = () => {
   };
 
   const handleLessonComplete = (stats: TypingStats) => {
+    if (stats.accuracy >= 90 && currentLesson) {
+      const next = passLesson(progress, currentLesson.id);
+      setProgress(next);
+      saveProgress(next);
+    }
     setLastStats(stats);
     setShowSuccess(true);
   };
@@ -90,51 +104,41 @@ const App: React.FC = () => {
   }, [showSuccess, currentLesson, lastStats]);
 
   const renderMainMenu = () => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 max-w-7xl mx-auto mt-24 px-6 pb-8">
-      {/* Card 1: Study */}
-      <button 
-        onClick={() => {
-          setMode('lessons');
-          if (!currentLesson) setCurrentLesson(LESSONS[0]);
-          setIsSidebarOpen(true);
-        }}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-blue-50 hover:to-white border-b-8 border-slate-200 hover:border-blue-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
-      >
-        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎓</div>
-        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-blue-600 mb-3">Luyện Gõ 10 Ngón</h2>
-        <p className="text-slate-500 font-medium text-base">Học bài bản từng bước, từ dễ đến khó.</p>
-      </button>
-
-      {/* Card 2: Typing Games */}
-      <button 
-        onClick={() => { setMode('game'); setSelectedGame(null); }}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-green-50 hover:to-white border-b-8 border-slate-200 hover:border-green-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
-      >
-        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎮</div>
-        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-green-600 mb-3">Trò Chơi Luyện Gõ Phím</h2>
-        <p className="text-slate-500 font-medium text-base">Vui chơi giải trí với các trò chơi luyện gõ phím.</p>
-      </button>
-
-      {/* Card 3: Mouse Training Games */}
-      <button 
-        onClick={() => { setMode('mouse_game'); setSelectedMouseGame(null); }}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-amber-50 hover:to-white border-b-8 border-slate-200 hover:border-amber-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
-      >
-        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">🎯</div>
-        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-amber-600 mb-3">Trò Chơi Luyện Chuột</h2>
-        <p className="text-slate-500 font-medium text-base">Luyện tốc độ di chuột, ngắm bắn và thao tác nhấp chuẩn xác.</p>
-      </button>
-
-      {/* Card 4: Vietnamese Practice */}
-      <button 
-        onClick={() => setMode('practice')}
-        className="group relative bg-white hover:bg-gradient-to-br hover:from-orange-50 hover:to-white border-b-8 border-slate-200 hover:border-orange-400 rounded-[2rem] p-7 shadow-xl transition-all duration-300 transform hover:-translate-y-2 flex flex-col items-center text-center h-96 justify-center"
-      >
-        <div className="text-8xl mb-7 group-hover:scale-110 transition-transform filter drop-shadow-lg">📝</div>
-        <h2 className="text-2xl font-extrabold text-slate-800 group-hover:text-orange-600 mb-3">Luyện Gõ Văn Bản</h2>
-        <p className="text-slate-500 font-medium text-base">Gõ các đoạn văn mẫu dài, kiểm tra chính tả &amp; tốc độ.</p>
-      </button>
-    </div>
+    <LandingPage
+      guideOpen={showGuide}
+      paused={paused}
+      onToggleMotion={() => {
+        setPaused(!paused);
+        try { localStorage.setItem('go10ngon.pauseMotion', paused ? 'no' : 'yes'); } catch { /* Session only */ }
+      }}
+      currentLesson={currentLesson}
+      progress={progress}
+      inputMethod={inputMethod}
+      onInputMethodChange={setInputMethod}
+      onStartLessons={(lesson) => {
+        setMode('lessons');
+        setCurrentLesson(lesson ?? currentLesson ?? LESSONS[0]);
+        setIsSidebarOpen(window.innerWidth >= 760);
+      }}
+      onOpenTypingGames={() => {
+        setMode('game');
+        setSelectedGame(null);
+      }}
+      onOpenMouseGames={() => {
+        setMode('mouse_game');
+        setSelectedMouseGame(null);
+      }}
+      onOpenPractice={() => setMode('practice')}
+      onLaunchTypingGame={(game) => {
+        setSelectedGame(game);
+        setMode('game');
+      }}
+      onLaunchMouseGame={(game) => {
+        setSelectedMouseGame(game);
+        setMode('mouse_game');
+      }}
+      onOpenGuide={() => setShowGuide(true)}
+    />
   );
 
   const renderLessonsView = () => {
@@ -277,6 +281,7 @@ const App: React.FC = () => {
         {/* Remaining Area: Virtual Keyboard & Typing Workspace */}
         <div className="flex-1 relative bg-slate-50 flex flex-col overflow-y-auto min-w-0">
           <TypingArea
+            paused={paused}
             key={`${activeLesson.id}-${retryCount}`}
             lesson={activeLesson}
             inputMethod={inputMethod}
@@ -334,14 +339,19 @@ const App: React.FC = () => {
       
       {/* Success Modal Overlay */}
       {showSuccess && (
-        <div className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-300">
+        <div data-paused={paused} className="sv-success fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-300">
              <div className={`bg-white rounded-3xl p-10 shadow-2xl max-w-md w-full text-center border-4 ${lastStats?.accuracy && lastStats.accuracy >= 90 ? 'border-yellow-300' : 'border-orange-400'} transform scale-100 animate-bounce-in`}>
-                <div className="text-6xl mb-4">{lastStats?.accuracy && lastStats.accuracy >= 90 ? '🎉' : '🔄'}</div>
+                {lastStats && lastStats.accuracy >= 90
+                  ? <div className="relative mx-auto w-72 max-w-full mb-2">
+                      <img src={import.meta.env.BASE_URL + 'home/pilot.png'} className="mx-auto w-36" alt="Robot Sao Việt chúc mừng" />
+                      {!paused && <StarBurst />}
+                    </div>
+                  : <div className="text-6xl mb-4">🔄</div>}
                 <h2 className={`text-3xl font-extrabold ${lastStats?.accuracy && lastStats.accuracy >= 90 ? 'text-yellow-500' : 'text-orange-500'} mb-2`}>
                    {lastStats?.accuracy && lastStats.accuracy >= 90 ? 'Tuyệt Vời!' : 'Cố gắng hơn nhé!'}
                 </h2>
                 <p className="text-slate-500 mb-6">
-                   {lastStats?.accuracy && lastStats.accuracy >= 90 ? 'Em đã hoàn thành bài học xuất sắc.' : 'Độ chính xác dưới 90%, em cần làm lại bài này!'}
+                   {lastStats && lastStats.accuracy >= 90 ? '⭐ Em đã đạt một sao cho bài này!' : 'Độ chính xác dưới 90%, em cần làm lại bài này!'}
                 </p>
                 
                 <div className="grid grid-cols-2 gap-4 mb-8">
@@ -362,39 +372,15 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* Header - Only show on Main Menu */}
-      {mode === 'menu' && (
-        <header className="fixed top-0 w-full z-40 pointer-events-none">
-          <div className="max-w-7xl mx-auto px-6 py-6 flex justify-between items-center pointer-events-auto">
-            {/* Logo */}
-            <div className="flex items-center gap-3 cursor-pointer group" onClick={() => setMode('menu')}>
-              <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-2xl shadow-lg border-2 border-slate-100 group-hover:scale-110 transition-transform text-blue-600">⌨️</div>
-              <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight drop-shadow-sm">
-                Go<span className="text-blue-500">10</span>Ngon
-              </h1>
-            </div>
-
-            {/* Right Side Buttons */}
-            <div className="flex gap-3">
-                 <button 
-                  onClick={() => setShowGuide(true)}
-                  className="bg-white hover:bg-yellow-50 text-orange-500 hover:text-orange-600 font-bold px-5 py-2 rounded-full shadow-lg border-2 border-orange-100 flex items-center gap-2 transition-all transform hover:-translate-y-1"
-                 >
-                    <span className="text-xl">📚</span> Hướng dẫn
-                 </button>
-            </div>
-          </div>
-        </header>
-      )}
-
       {/* Main Content */}
-      <main className={`flex-1 min-h-0 ${mode !== 'menu' ? 'p-0 overflow-hidden h-full' : ''}`}>
-        {mode === 'menu' && renderMainMenu()}
-        {mode === 'lessons' && renderLessonsView()}
-        {mode === 'game' && <div className="h-full w-full">{renderGameView()}</div>}
-        {mode === 'mouse_game' && <div className="h-full w-full">{renderMouseGameView()}</div>}
-        {mode === 'practice' && <VietnamesePractice onBack={() => setMode('menu')} />}
-      </main>
+      {mode === 'menu' ? renderMainMenu() : (
+        <main className="flex-1 min-h-0 p-0 overflow-hidden h-full">
+          {mode === 'lessons' && renderLessonsView()}
+          {mode === 'game' && <div className="h-full w-full">{renderGameView()}</div>}
+          {mode === 'mouse_game' && <div className="h-full w-full">{renderMouseGameView()}</div>}
+          {mode === 'practice' && <VietnamesePractice onBack={() => setMode('menu')} />}
+        </main>
+      )}
 
       {/* Show compact Telex/VNI reference drawer in lessons mode */}
       {mode === 'lessons' && (

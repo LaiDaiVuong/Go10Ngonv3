@@ -1,0 +1,4 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body,#root {font-family:"Nunito Variable",sans-serif}

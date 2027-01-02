@@ -281,9 +281,7 @@ export function createBattlefieldTerrain(): TerrainPatch[] {
 }
 
 export function getOutpostGeometry(width: number, height: number) {
-  // Balanced clearance matching the left Ammo Dock (w-44 sm:w-52)
-  const dockClearance = width >= 640 ? 226 : 192;
-  const turretX = Math.min(width * 0.32, dockClearance + 46);
+  const turretX = Math.max(52, Math.min(width * .105, 130));
   const turretY = height * 0.52;
   const barricadeX = turretX + 54;
   // Adjacent Heavy Nuclear Missile TEL Launcher pad parked right beside the soldier's bunker
@@ -711,16 +709,16 @@ function drawBattlefieldTerrain(
 ) {
   // Base rich earthy soil gradient (dark olive-brown trench ground -> war-torn dirt field)
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, '#1c1814');
-  bgGrad.addColorStop(0.45, '#262019');
-  bgGrad.addColorStop(1, '#1a1612');
+  bgGrad.addColorStop(0, '#286458');
+  bgGrad.addColorStop(0.45, '#50966f');
+  bgGrad.addColorStop(1, '#287569');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(-16, -16, width + 32, height + 32);
 
   // Darker fortified trench ground behind the sandbag line (left of barricade)
   const trenchGrad = ctx.createLinearGradient(0, 0, barricadeX + 10, 0);
-  trenchGrad.addColorStop(0, '#141210');
-  trenchGrad.addColorStop(1, '#1f1a15');
+  trenchGrad.addColorStop(0, '#133c49');
+  trenchGrad.addColorStop(1, '#28655e');
   ctx.fillStyle = trenchGrad;
   ctx.fillRect(-16, -16, barricadeX + 24, height + 32);
 
@@ -728,13 +726,13 @@ function drawBattlefieldTerrain(
   ctx.save();
   const roadGrad = ctx.createLinearGradient(0, turretY - 95, 0, turretY + 95);
   roadGrad.addColorStop(0, 'rgba(120, 96, 70, 0)');
-  roadGrad.addColorStop(0.5, 'rgba(120, 96, 70, 0.14)');
+  roadGrad.addColorStop(0.5, 'rgba(255, 224, 141, 0.29)');
   roadGrad.addColorStop(1, 'rgba(120, 96, 70, 0)');
   ctx.fillStyle = roadGrad;
   ctx.fillRect(barricadeX + 8, turretY - 95, width - barricadeX, 190);
 
   // Tank track tread marks across the battlefield mud
-  ctx.strokeStyle = 'rgba(15, 11, 8, 0.32)';
+  ctx.strokeStyle = 'rgba(25, 52, 28, 0.19)';
   ctx.lineWidth = 7;
   ctx.setLineDash([6, 7]);
   [-44, -22, 22, 44].forEach((offsetY) => {
@@ -760,7 +758,7 @@ function drawBattlefieldTerrain(
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(tp.rot);
-    ctx.globalAlpha = tp.alpha;
+    ctx.globalAlpha = tp.alpha*.58;
 
     if (tp.kind === 'mud') {
       ctx.fillStyle = '#14100d';
@@ -1084,7 +1082,7 @@ function drawNuclearLauncherPad(
   const deckGrad = ctx.createLinearGradient(-42, -32, 42, 32);
   deckGrad.addColorStop(0, '#2c2926');
   deckGrad.addColorStop(0.5, '#1f1d1b');
-  deckGrad.addColorStop(1, '#141210');
+  deckGrad.addColorStop(1, '#133c49');
   ctx.fillStyle = deckGrad;
   ctx.strokeStyle = empowered ? '#fde047' : '#eab308';
   ctx.lineWidth = empowered ? 2.6 : 2;
@@ -2238,7 +2236,7 @@ function drawZombie(
   const isBoss = z.kind === 'boss';
   const isTank = z.kind === 'tank';
   const isRunner = z.kind === 'runner';
-  const scale = isBoss ? 2.15 : isTank ? 1.38 : isRunner ? 0.86 : 1.0;
+  const scale = isBoss ? 2.15 : isTank ? 1.55 : isRunner ? 1.04 : 1.23;
 
   const wobbleSpeed = isRunner ? 11 : isBoss ? 3.5 : isTank ? 4.5 : 6.2;
   const sway = Math.sin(elapsed * wobbleSpeed + z.stridePhase);
@@ -2336,12 +2334,23 @@ function drawZombie(
   ctx.fill();
   ctx.stroke();
 
-  const eyeColor = isBoss ? '#ef4444' : isRunner ? '#fde047' : '#f87171';
-  ctx.fillStyle = eyeColor;
-  ctx.beginPath();
-  ctx.arc(-8.5, -3, isBoss ? 2.4 : 1.7, 0, Math.PI * 2);
-  ctx.arc(-8.5, 3, isBoss ? 2.4 : 1.7, 0, Math.PI * 2);
-  ctx.fill();
+  // A rounded face with two big eyes, looking towards the fence.
+  const radius=isBoss?14:12;
+  const face=ctx.createRadialGradient(-7,-6,1,-3,0,radius);
+  face.addColorStop(0,z.damageFlash>.18?'white':'#ceff9d');
+  face.addColorStop(1,skin);
+  ctx.fillStyle=face;
+  ctx.beginPath();ctx.arc(-3,0,radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+  for(const x of [-9,0]){
+    ctx.fillStyle='white';
+    ctx.beginPath();ctx.arc(x,-2,4.5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#0b2243';
+    ctx.beginPath();ctx.arc(x-1,-2,2.75,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='white';
+    ctx.beginPath();ctx.arc(x-1.7,-3,1,0,Math.PI*2);ctx.fill();
+  }
+  ctx.beginPath();ctx.arc(-5,3,4,.2,Math.PI-.2);ctx.stroke();
+  ctx.fillStyle='#fff';ctx.fillRect(-5,5,2.5,3);
 
   ctx.restore();
 

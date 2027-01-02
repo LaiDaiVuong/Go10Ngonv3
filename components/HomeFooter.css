@@ -1,0 +1,54 @@
+.sv-footer{
+  --surf:#a0e6ff;--swell:#5dbbff;--ocean:#1255ca;
+  background:linear-gradient(var(--ocean),#0a379f);
+  color:#fff;font:750 16px/1.38 'Nunito Variable',sans-serif;
+}
+[data-night=true] .sv-footer{
+  --surf:#284f86;--swell:#1c4181;--ocean:#0b2560;
+  background:linear-gradient(var(--ocean),#061638);
+}
+.sv-sea{position:relative;height:clamp(64px,6.4vw,102px);background:var(--bg)}
+.sv-home:has(#lop-hoc) .sv-footer .sv-sea{background:var(--pale)}
+.sv-sea>svg:first-child{position:absolute;width:100%;height:calc(100% + 2px);inset:0}
+.sv-boat{position:absolute;right:10%;bottom:14%;height:112%;width:auto;filter:drop-shadow(0 3px 3px #122e8c24)}
+.sv-footer-grid{display:grid;grid-template-columns:1.25fr .8fr .95fr minmax(300px,1.12fr);gap:3vw;padding:20px 0 34px}
+.sv-footer-name,.sv-footer h2,.sv-footer-tel{font-family:'Baloo 2 Variable',sans-serif;font-weight:800}
+.sv-footer-name{font-size:38px;letter-spacing:-1.6px;line-height:1.08}
+.sv-footer-name b{color:#ffdb50;font-weight:inherit}
+.sv-footer-intro p{opacity:1;max-width:300px;font-weight:650;line-height:1.5;text-wrap:balance;margin:10px 0 18px;color:#e3f3ff}
+.sv-footer h2{font-size:23px;letter-spacing:0;margin:8px 0 12px}
+.sv-footer nav,.sv-footer-contact{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:0}
+.sv-footer :is(a,button){display:inline-flex;align-items:center;gap:10px;text-align:left;padding:6px 0;min-height:36px;overflow-wrap:anywhere}
+.sv-footer :is(a,button) svg{color:#8cecff;flex:none}
+.sv-footer :is(a,button):focus-visible{outline:3px solid #ffdc51;outline-offset:4px;border-radius:6px}
+.sv-footer :is(a,button):hover{color:#ffe06c;text-decoration:underline;text-underline-offset:4px}
+.sv-footer .sv-footer-guide{background:#fff;color:#1146bb;padding:9px 16px;border-radius:15px;box-shadow:0 4px #84c7ff}
+.sv-footer .sv-footer-guide:hover{color:#0d3497;background:#fff6ca;text-decoration:none;transform:translateY(-2px)}
+.sv-footer .sv-footer-guide svg,.sv-footer .sv-footer-base svg{color:inherit}
+.sv-footer .sv-footer-tel{color:#ffe06c;font-size:24px;letter-spacing:.02em;line-height:1}
+.sv-footer-contact a[href^=mailto]{font-size:15px}
+.sv-footer-base{border-top:1px solid #ffffff42;display:flex;align-items:center;justify-content:space-between;padding:14px 0 18px;gap:12px;font-size:14px;color:#dfecff}
+.sv-footer-base button{color:white}
+.sv-footer-base svg{border-radius:50%;background:#ffffff22;padding:5px;width:30px;height:30px}
+@media(max-width:1100px){
+ .sv-footer-grid{grid-template-columns:1fr 1fr;gap:30px 8vw}
+ .sv-footer-intro p{max-width:360px}
+}
+@media(max-width:700px){
+ .sv-footer-grid{grid-template-columns:1fr 1.12fr;gap:20px 12px;font-size:clamp(13px,3.6vw,16px);padding:10px 0 22px}
+ .sv-footer-intro,.sv-footer-contact{grid-column:1/-1}
+ .sv-footer-intro p{margin:6px 0 12px}
+ .sv-footer h2{font-size:clamp(18px,5.2vw,22px);margin-bottom:6px}
+ .sv-footer :is(a,button){min-height:40px;gap:6px}
+ .sv-footer a svg{width:17px}
+ .sv-footer-contact a[href^=mailto]{font-size:clamp(13px,3.6vw,15px)}
+ .sv-footer-base{font-size:13px}
+ .sv-footer-base button{flex:none}
+ .sv-boat{right:5%}
+}
+@media(max-width:355px){.sv-footer nav a svg{display:none}}
+
+@media(prefers-reduced-motion:no-preference){
+  .sv-home[data-paused=false] .sv-boat{animation:sv-sail 5s ease-in-out infinite;transform-origin:50% 85%}
+  @keyframes sv-sail{50%{transform:translateY(-4px) rotate(-5deg)}}
+}

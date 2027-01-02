@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -402,7 +403,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
     renderer.toneMappingExposure = 0.74; // Calm, low-glare cinematic exposure
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const initW = Math.max(container.clientWidth, 320);
     const initH = Math.max(container.clientHeight, 240);
@@ -1399,6 +1400,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
     hud.targetsTotal > 0 ? Math.min(100, Math.round((hud.kills / hud.targetsTotal) * 100)) : 0;
 
   return (
+    <GameCoach phase={phase} mouse="blade" step={tutorialStep}>
     <div
       onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
@@ -1915,6 +1917,7 @@ const DualBladeGame: React.FC<DualBladeGameProps> = ({ onExit }) => {
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

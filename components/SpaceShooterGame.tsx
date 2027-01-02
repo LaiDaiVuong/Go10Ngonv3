@@ -1,3 +1,4 @@
+import GameCoach, {type KeyFeedback} from './GameCoach';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
 import {
@@ -299,6 +300,7 @@ const GearIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) =
 );
 
 const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
+  const coachFeedback = useRef<KeyFeedback | null>(null);
   const [phase, setPhase] = useState<GamePhase>('menu');
   const [difficulty, setDifficulty] = useState<DifficultyKey>('normal');
   const [muted, setMuted] = useState<boolean>(() => loadMutedPreference());
@@ -1140,6 +1142,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
         );
         if (matches.length === 0) {
           sim.combo = 0;
+          coachFeedback.current?.(key,false);
           hyperWarpAudio.playError();
           syncHudSnapshot();
           return;
@@ -1158,6 +1161,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
       const expectedChar = target.word[target.typedIndex];
       if (key !== expectedChar) {
         sim.combo = 0;
+        coachFeedback.current?.(key,false);
         hyperWarpAudio.playError();
         setErrorShakeId(target.id);
         if (errorShakeTimerRef.current) window.clearTimeout(errorShakeTimerRef.current);
@@ -1186,6 +1190,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
       sim.playerRecoil = 1;
       sim.muzzleFlash = 1;
       target.hitFlash = 1;
+      coachFeedback.current?.(key,true);
       target.typedIndex += 1;
       sim.combo += 1;
 
@@ -1292,6 +1297,14 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
     hud.shield <= 1 ? 'Nguy kịch' : hud.shield === 2 ? 'Cảnh báo' : null;
 
   return (
+    <GameCoach phase={phase} difficulty={difficulty} feedback={coachFeedback}
+      readTarget={()=>{
+        const sim = simRef.current;
+        return sim.enemies.find(e => e.id === sim.lockedEnemyId)
+          ?? sim.enemies.find(e => tutorialStep === 'type_ship' && e.word === tutorialSpot?.word)
+          ?? sim.enemies.filter(e => e.y > -0.04).sort((a,b) =>
+            Number(b.kind === 'boss') - Number(a.kind === 'boss') || b.y - a.y)[0];
+      }}>
     <div
       ref={containerRef}
       className="relative w-full h-full overflow-hidden bg-[#040812] text-slate-100 select-none font-hud"
@@ -1774,6 +1787,7 @@ const SpaceShooterGame: React.FC<SpaceShooterGameProps> = ({ onExit }) => {
 
       {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="sky" />}
     </div>
+    </GameCoach>
   );
 };
 

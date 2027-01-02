@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -705,7 +706,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
     renderer.toneMappingExposure = 1.08;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const getViewportSize = () => {
       const rect = container.getBoundingClientRect();
@@ -2116,6 +2117,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
   const stagePct = Math.min(100, Math.round((hud.stageHits / Math.max(1, hud.stageGoal)) * 100));
 
   return (
+    <GameCoach phase={phase} mouse="aim" step={tutorialStep}>
     <div
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
       className="relative w-full h-full overflow-hidden bg-slate-950 select-none text-slate-100"
@@ -2533,6 +2535,7 @@ const MouseStageTrainingGame: React.FC<MouseStageTrainingGameProps> = ({
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

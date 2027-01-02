@@ -1,3 +1,5 @@
+import { KeyboardGuide, FingerMessage } from './HandGuide';
+import './ZombieDefenseGame.css';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
 import {
@@ -42,9 +44,15 @@ interface ZombieDefenseGameProps {
 }
 
 type DifficultyKey = 'super_easy' | 'easy' | 'normal' | 'hard' | 'super_hard';
+type GuideMode = 'large'|'hands'|'keys'|'finger'|'off';
+const guideByDifficulty: Record<DifficultyKey, GuideMode> = {
+  super_easy:'large', easy:'hands', normal:'keys', hard:'finger', super_hard:'off'
+};
+
 type GamePhase = 'menu' | 'playing' | 'paused' | 'gameover';
 
 interface AmmoSlot {
+  targetId?:number;
   id: number;
   word: string; // 1 word regular, 2 words Special, 5 words Nuclear
   type: BulletType | 'special' | 'nuclear';
@@ -206,6 +214,7 @@ interface ZombieSimulation {
   nuclearButtonFlash: number;
   nukeFlash: number;
   barrage: BarrageState;
+  errorUntil: number;
   typedPrefix: string;
   ammo: AmmoSlot[];
   terrain: TerrainPatch[];
@@ -220,6 +229,88 @@ interface ZombieSimulation {
   shells: ShellCasing[];
   rain: RainStreak[];
   floatingTexts: ZombieFloatingText[];
+}
+
+// Keep each label on its zombie until the shot, even when a runner overtakes it.
+function assignTargets(sim: ZombieSimulation) {
+  const visible = sim.zombies.filter(z=>z.hp>0 && z.x<=sim.width-8)
+    .sort((a,b)=>(a.x-a.radius)-(b.x-b.radius));
+  const ready = sim.ammo.filter(s=>s.status==='ready'&&!s.isSpecial&&!s.isNuclear);
+  const priority = visible.slice(0,ready.length);
+  const locked = ready.find(s=>s.typedIndex>0);
+  const held = locked && visible.find(z=>z.id===locked.targetId);
+  if(held && !priority.includes(held) && priority.length>1) priority[priority.length-1]=held;
+  for(const slot of ready){
+    if(!priority.some(z=>z.id===slot.targetId)) slot.targetId=undefined;
+  }
+  for(const z of priority){
+    if(ready.some(s=>s.targetId===z.id))continue;
+    const free=ready.find(s=>s.targetId===undefined);
+    if(free)free.targetId=z.id;
+  }
+  const selected=sim.ammo.find(s=>s.status==='ready'&&s.typedIndex>0);
+  const next=selected??ready.find(s=>s.targetId===priority[0]?.id)??ready[0]??sim.ammo.find(s=>s.status==='ready');
+  return {priority,ready,next};
+}
+
+function drawTargets(ctx:CanvasRenderingContext2D,sim:ZombieSimulation,targets:ReturnType<typeof assignTargets>,wall:number){
+  const {priority,ready,next}=targets;
+  const boxes:{x:number;y:number;w:number;h:number}[]=[];
+  ctx.save();
+  ctx.textAlign='left';
+  ctx.textBaseline='middle';
+  for(const z of priority){
+    const slot=ready.find(s=>s.targetId===z.id);
+    if(!slot)continue;
+    const active=slot===next;
+    const warning=z.x-wall<Math.max(190,sim.width*.25);
+    const wrong=active&&performance.now()<sim.errorUntil;
+    const size=Math.round(Math.min(35,Math.max(22,sim.width/46))+(active?3:0)+(warning?3:0));
+    ctx.font='bold '+size+'px "Roboto Mono", Consolas, monospace';
+    const unit=ctx.measureText('m').width,w=Math.ceil(slot.word.length*unit)+28,h=size+14;
+    const top=sim.height<300?48:64;
+    const anchor=Math.min(sim.width-w-7,Math.max(6,z.x-w/2));
+    let x=anchor,y=Math.max(top,z.y-h-z.radius-24);
+    const overlap=()=>boxes.some(r=>x<r.x+r.w+6&&x+w+6>r.x&&y<r.y+r.h+6&&y+h+6>r.y)
+      ||priority.some(other=>other.id!==z.id&&Math.abs(x+w/2-other.x)<w/2+other.radius&&Math.abs(y+h/2-other.y)<h/2+other.radius);
+    // Prefer a short, vertical pointer. Try a higher row before moving sideways.
+    const baseY=y;
+    const offsets=[[0,1],[-1,0],[1,0],[0,2],[-1,1],[1,1],[-2,0],[2,0],[-2,1],[2,1]];
+    let best={x,y,cost:Infinity};
+    for(const [dx,dy] of [[0,0],...offsets]){
+      x=Math.min(sim.width-w-7,Math.max(6,anchor+dx*(w+10)));
+      y=Math.max(top,baseY-dy*(h+8));
+      if(overlap())continue;
+      const cost=Math.hypot(x+w/2-z.x,y-baseY);
+      if(cost<best.cost)best={x,y,cost};
+      if(dx===0&&dy===0)break;
+    }
+    x=best.x;y=best.y;
+    boxes.push({x,y,w,h});
+    if(wrong)x+=Math.sin(performance.now()*.08)*4;
+    const color=wrong?'#ff385c':warning?'#ff773b':active?'#ffcb30':'#7de7ff';
+    ctx.lineWidth=3;
+    ctx.strokeStyle=color;
+    ctx.beginPath();ctx.moveTo(Math.max(x+12,Math.min(x+w-12,z.x)),y+h-1);ctx.lineTo(z.x,z.y-z.radius-5);ctx.stroke();
+    ctx.shadowColor='#00263480';ctx.shadowBlur=9;ctx.shadowOffsetY=4;
+    ctx.fillStyle=wrong?'#ffe0e6':'#ffffff';
+    ctx.beginPath();ctx.roundRect(x,y,w,h,12);ctx.fill();
+    ctx.shadowBlur=0;ctx.shadowOffsetY=0;ctx.stroke();
+    for(let i=0;i<slot.word.length;i++){
+      ctx.fillStyle=i<slot.typedIndex?'#00845a':wrong?'#c41739':'#102953';
+      ctx.fillText(slot.word[i],x+14+i*unit,y+h/2);
+    }
+    if(active){
+      ctx.fillStyle=wrong?'#cf153e':'#1475ed';
+      ctx.fillRect(x+14+unit*slot.typedIndex,y+h-6,unit,3);
+    }
+  }
+  ctx.restore();
+}
+
+function AmmoWord({slot}:{slot:AmmoSlot}){
+  const i=slot.typedIndex;
+  return <span className={slot.word.includes(' ')?'zd-word zd-long':'zd-word'}><span>{slot.word.slice(0,i)}</span><u>{slot.word[i]===' '?'␣':slot.word[i]}</u>{slot.word.slice(i+1)}</span>
 }
 
 function loadHighScores(): Record<DifficultyKey, number> {
@@ -476,6 +567,7 @@ function createInitialSim(width = 1024, height = 640): ZombieSimulation {
       remaining: 0,
       fireAccum: 0,
     },
+    errorUntil: 0,
     typedPrefix: '',
     ammo: createAmmoRack(1),
     terrain: createBattlefieldTerrain(),
@@ -588,6 +680,19 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
   );
   const [isNewRecord, setIsNewRecord] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [combo,setCombo]=useState(0);
+  const [suggested,setSuggested]=useState<number>();
+  const lastSuggestion=useRef<number>();
+  const [guideOverride,setGuideOverride] = useState<GuideMode|null>(null);
+  const guide = guideOverride ?? guideByDifficulty[difficulty];
+  const handsOn = guide==='large'||guide==='hands';
+  const withBoard = handsOn||guide==='keys';
+  const [pressedKey,setPressedKey]=useState('');
+  const [wrongKey,setWrongKey]=useState('');
+  const pressTimer=useRef<number|undefined>(undefined);
+  const [mistake,setMistake]=useState(false);
+  const errorTimer=useRef<number>();
+  useEffect(()=>()=>{window.clearTimeout(errorTimer.current);window.clearTimeout(pressTimer.current)},[]);
   const [ammoView, setAmmoView] = useState<AmmoSlot[]>(() => createAmmoRack(1));
   const [hud, setHud] = useState<HudSnapshot>({
     score: 0,
@@ -715,7 +820,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       window.clearTimeout(id);
       window.removeEventListener('resize', onResize);
     };
-  }, [tutStep, measureTutorialLayout]);
+  }, [tutStep, guide, measureTutorialLayout]);
   const simRef = useRef<ZombieSimulation>(createInitialSim());
   const phaseRef = useRef<GamePhase>(phase);
   const difficultyRef = useRef<DifficultyKey>(difficulty);
@@ -946,6 +1051,9 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       );
       const isEmpowered = slot.empowered;
 
+      setCombo(n=>n+1);
+      const intended=sim.zombies.find(z=>z.id===slot.targetId&&z.hp>0);
+      slot.targetId=undefined;
       // Mark slot reloading
       slot.status = 'reloading';
       slot.reloadElapsed = 0;
@@ -1088,15 +1196,20 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
         switchTurretWeapon(bulletType, isEmpowered, false);
       }
 
-      // Aim at nearest zombie
-      let targetX = sim.width * 0.85;
-      let targetY = turretY;
-      if (sim.zombies.length > 0) {
-        const nearest = sim.zombies.reduce((best, cur) =>
-          cur.x < best.x ? cur : best
-        );
-        targetX = nearest.x;
-        targetY = nearest.y;
+      // Intercept the tagged runner. Unassigned weapons still protect the fence.
+      let targetX=sim.width*.85, targetY=turretY;
+      const enemy=intended??sim.zombies.reduce<ZombieEntity|undefined>((best,z)=>
+        !best||z.x-z.radius<best.x-best.radius?z:best,undefined);
+      if(enemy){
+        targetX=enemy.x;
+        targetY=enemy.y;
+        if(bulletType!=='laser'&&!tutPreviewActiveRef.current){
+          const speed=bulletType==='explosive'?(isEmpowered?720:760):bulletType==='piercing'&&isEmpowered?1120:980;
+          for(let i=0;i<3;i++){
+            const travel=Math.max(0,Math.hypot(targetX-turretX,targetY-turretY)-58)/speed;
+            targetX=Math.max(barricadeX,enemy.x-enemy.speed*travel);
+          }
+        }
       }
 
       const angle = Math.atan2(targetY - turretY, Math.max(30, targetX - turretX));
@@ -1266,6 +1379,12 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
       fresh.maxBarricadeHp = cfg.barricadeHp;
       fresh.spawnTimer = 0.35;
       simRef.current = fresh;
+      setCombo(0);
+      setWrongKey('');
+      setPressedKey('');
+      setMistake(false);
+      lastSuggestion.current=undefined;
+      setSuggested(undefined);
 
       setIsNewRecord(false);
       setSettingsOpen(false);
@@ -1313,20 +1432,25 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
     if (!container || !canvas) return;
 
     const updateSize = () => {
-      const rect = container.getBoundingClientRect();
+      const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
       const ctx = canvas.getContext('2d');
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const old=simRef.current;
+      for(const z of old.zombies){
+        z.x*=rect.width/old.width;
+        z.y=Math.max(80,Math.min(rect.height-30,z.y*rect.height/old.height));
+      }
       simRef.current.width = rect.width;
       simRef.current.height = rect.height;
     };
 
     updateSize();
     const ro = new ResizeObserver(updateSize);
-    ro.observe(container);
+    ro.observe(canvas);
     return () => ro.disconnect();
   }, []);
 
@@ -1404,9 +1528,9 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
         if (currentPhase === 'playing' && sim.barrage.active) {
           // Intentionally keep turretAngle unchanged so the character does not rotate during special fire
         } else if (currentPhase === 'playing' && sim.zombies.length > 0) {
-          const nearest = sim.zombies.reduce((best, cur) =>
-            cur.x < best.x ? cur : best
-          );
+          const chosen=sim.ammo.find(s=>s.typedIndex>0)?.targetId;
+          const nearest = sim.zombies.find(z=>z.id===chosen)??sim.zombies.reduce((best,cur)=>
+            cur.x-cur.radius<best.x-best.radius?cur:best);
           sim.targetTurretAngle = Math.atan2(
             nearest.y - turretY,
             Math.max(40, nearest.x - turretX)
@@ -1651,13 +1775,18 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
                 radius = 17;
               }
 
-              const safeTop = 86;
-              const safeBot = Math.max(safeTop + 60, sim.height - 54);
+              const safeTop = Math.min(152,sim.height*.49);
+              const safeBot = Math.max(safeTop, sim.height - 42);
+              // Spread newcomers into free lanes so the word stays over its character.
+              const lanes = Array.from({length:9},()=>safeTop+Math.random()*(safeBot-safeTop));
+              const entry=sim.zombies.filter(other=>other.x>sim.width-310);
+              const clearance=(y:number)=>entry.reduce((gap,other)=>Math.min(gap,Math.abs(y-other.y)),Infinity);
+              const spawnY=lanes.find(y=>clearance(y)>122)??lanes.reduce((best,y)=>clearance(y)>clearance(best)?y:best);
               sim.zombies.push({
                 id: sim.nextId++,
                 kind,
                 x: sim.width + 32,
-                y: safeTop + Math.random() * (safeBot - safeTop),
+                y: spawnY,
                 hp,
                 maxHp: hp,
                 speed: speed * (0.9 + Math.random() * 0.2),
@@ -2277,6 +2406,14 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
           rain: sim.rain,
           floatingTexts: sim.floatingTexts,
         });
+        if(currentPhase==='playing'||currentPhase==='paused'){
+          const targets=assignTargets(sim);
+          if(targets.next?.id!==lastSuggestion.current){
+            lastSuggestion.current=targets.next?.id;
+            setSuggested(targets.next?.id);
+          }
+          drawTargets(ctx,sim,targets,barricadeX);
+        }
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -2304,12 +2441,15 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
         return;
       }
 
-      if (phaseRef.current !== 'playing') return;
-
+      if (phaseRef.current !== 'playing'||ev.repeat||ev.isComposing) return;
       const sim = simRef.current;
 
       if (ev.key === 'Backspace') {
         ev.preventDefault();
+        sim.errorUntil=0;
+        setMistake(false);
+        setWrongKey('');
+        setPressedKey('');
         sim.typedPrefix = sim.typedPrefix.slice(0, -1);
         const matched: AmmoSlot[] = [];
         sim.ammo.forEach((slot) => {
@@ -2361,6 +2501,14 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
 
       let { nextPrefix, matches } = resolveMatches(sim.typedPrefix, key);
 
+      if(matches.length){
+        setPressedKey(key);
+        window.clearTimeout(pressTimer.current);
+        pressTimer.current=window.setTimeout(()=>setPressedKey(''),100);
+        setWrongKey('');
+        setMistake(false);
+        sim.errorUntil=0;
+      }
       if (matches.length > 0) {
         sim.typedPrefix = nextPrefix;
         sim.ammo.forEach((slot) => {
@@ -2387,42 +2535,16 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
           hyperWarpAudio.playLockOn();
           syncAmmoView();
         }
-      } else if (key !== ' ') {
-        // Forgiving switch: try starting another ready slot with this letter
-        const freshMatches = sim.ammo.filter(
-          (s) => s.status === 'ready' && s.word.startsWith(key)
-        );
-        if (freshMatches.length > 0) {
-          sim.typedPrefix = key;
-          sim.ammo.forEach((slot) => {
-            slot.typedIndex =
-              slot.status === 'ready' && slot.word.startsWith(key) ? 1 : 0;
-          });
-          if (!sim.barrage.active) {
-            switchTurretWeapon(
-              getVisualForSlot(freshMatches[0]),
-              freshMatches[0].empowered
-            );
-          }
-          const exactSingle = freshMatches.find((s) => s.word === key);
-          if (exactSingle) {
-            sim.typedPrefix = '';
-            sim.ammo.forEach((s) => {
-              s.typedIndex = 0;
-            });
-            fireSpecialAmmo(exactSingle);
-          } else {
-            hyperWarpAudio.playLockOn();
-            syncAmmoView();
-          }
-        } else {
-          sim.typedPrefix = '';
-          sim.ammo.forEach((s) => {
-            s.typedIndex = 0;
-          });
-          hyperWarpAudio.playError();
-          syncAmmoView();
-        }
+      } else if (key !== ' ' || sim.typedPrefix) {
+        // Once a word has begun, don't switch weapons on a mistyped letter.
+        setCombo(0);
+        setWrongKey(key);
+        setPressedKey('');
+        setMistake(true);
+        sim.errorUntil=performance.now()+340;
+        window.clearTimeout(errorTimer.current);
+        errorTimer.current=window.setTimeout(()=>setMistake(false),340);
+        hyperWarpAudio.playError();
       }
     };
 
@@ -2447,16 +2569,36 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
   const regularAmmo = ammoView.filter((s) => !s.isSpecial && !s.isNuclear);
   const specialSlot = ammoView.find((s) => s.isSpecial);
   const nuclearSlot = ammoView.find((s) => s.isNuclear);
+  const tutorialSlot=tutStep==='special_slot'?specialSlot:tutStep==='nuclear_slot'?nuclearSlot:null;
+  const focus=ammoView.find(s=>s.status==='ready'&&s.typedIndex>0)
+    ??(tutorialSlot?.status==='ready'?tutorialSlot:null)
+    ??ammoView.find(s=>s.status==='ready'&&s.id===suggested)
+    ??ammoView.find(s=>s.status==='ready');
+  const nextKey=focus?.word[focus.typedIndex]??'';
+  function weaponTile(slot:AmmoSlot){
+    const loading=slot.status==='reloading';
+    const seconds=Math.max(1,Math.ceil(slot.reloadDuration-slot.reloadElapsed));
+    const visual=slot.isSpecial?{label:slot.empowered?'Mưa tên lửa':'Mưa đạn',color:'#ffb467'}
+      :slot.isNuclear?{label:'Hạt nhân',color:'#ff879e'}:BULLET_VISUALS[slot.type as BulletType];
+    return <div key={slot.id} className="zd-tile" data-active={focus===slot} data-loading={loading}
+      data-boost={slot.empowered} style={{'--weapon':visual.color} as React.CSSProperties}>
+      <div className="zd-type"><WeaponIcon type={slot.type} empowered={slot.empowered} className="w-4 h-4"/>{slot.empowered?'★ ':''}{visual.label}</div>
+      {loading?<div className="zd-reload">Nạp {seconds}s<i style={{width:slot.reloadProgress*100+'%'}}/></div>:<AmmoWord slot={slot}/>}
+    </div>
+  }
+
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full overflow-hidden bg-[#1c1814] text-slate-100 select-none font-hud"
+      data-guide={guide} data-board={withBoard}
+      data-live={phase==="playing"||phase==="paused"}
+      className="zd-game relative w-full h-full overflow-hidden bg-[#1c1814] text-slate-100 select-none font-hud"
     >
       {/* 60 FPS HiDPI Night-Outpost Battlefield Canvas */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 w-full h-full block"
+        className="zd-field absolute inset-0 w-full h-full block"
       />
 
       {/* TOP HUD BAR */}
@@ -2549,7 +2691,15 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
           )}
 
           {phase === 'playing' && (
-            <TypingTutorialReplayButton onClick={replayTutorial} />
+            <>
+              <button type="button" className="zd-guide-toggle"
+                aria-label="Hướng dẫn đặt tay 3D" aria-pressed={handsOn}
+                title={handsOn?'Ẩn hướng dẫn đặt tay':'Hiện bàn tay 3D'}
+                onClick={()=>setGuideOverride(handsOn?'off':difficulty==='super_easy'?'large':'hands')}>
+                <span aria-hidden="true">🖐️</span> <span>{handsOn?'Ẩn tay':'Tay 3D'}</span>
+              </button>
+              <TypingTutorialReplayButton onClick={replayTutorial} />
+            </>
           )}
 
           {/* Single Gear Settings / Pause Button */}
@@ -2630,300 +2780,36 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
         </div>
       )}
 
-      {/* LEFT AMMO DOCK + SPECIAL WEAPON + NUCLEAR MISSILE SLOT */}
-      {(phase === 'playing' || phase === 'paused') && (
-        <aside className="absolute left-3 top-14 bottom-3 w-44 sm:w-52 z-40 flex flex-col rounded-xl bg-stone-950/90 border border-stone-700/80 shadow-2xl p-2">
-          <div className="flex items-center justify-between pb-1 mb-1.5 border-b border-stone-800 px-0.5">
-            <span className="font-display-scifi text-xs font-bold uppercase tracking-wider text-emerald-400">
-              Kho Đạn
-            </span>
-            <span className="text-[11px] font-mono text-stone-400 tabular-nums">
-              {ammoView.filter((s) => s.status === 'ready').length}/{ammoView.length}
-            </span>
+      {(phase === 'playing'||phase === 'paused') && (
+        <aside className="zd-dock" aria-label="Kho đạn">
+          <div className="zd-coach" ref={regularRackRef}>
+            <div className="zd-prompt" data-error={mistake}
+              style={{'--phrase-size':Math.min(5.1,142/(focus?.word.length||1))+'cqw'} as React.CSSProperties}>
+              {guide!=='off'&&nextKey?
+                <FingerMessage target={nextKey}/>:
+                <span className="zd-cue">{mistake?'Thử lại nhé':focus?.typedIndex?'Gõ tiếp':focus?'Gõ để bắn':'Đang nạp'}</span>}
+              {focus&&<AmmoWord slot={focus}/>}
+              <span className="zd-streak">★ ×{combo}</span>
+            </div>
+            {withBoard&&<div className="zd-keys" aria-label="Bàn phím hướng dẫn">
+              <KeyboardGuide target={nextKey} pressed={pressedKey} paused={phase!=='playing'}
+                wrongKey={mistake?wrongKey:''} hideMessage keysOnly={guide==='keys'}/>
+            </div>}
           </div>
-
-          {/* 6 Regular Ammo Slots (with occasional Empowered Golden Rounds!) */}
-          <div ref={regularRackRef} className="flex-1 flex flex-col gap-1 overflow-y-auto min-h-0">
-            {regularAmmo.map((slot) => {
-              const vis = BULLET_VISUALS[slot.type as BulletType];
-              const isLoading = slot.status === 'reloading';
-              const isMatched = !isLoading && slot.typedIndex > 0;
-              const isEmp = !isLoading && slot.empowered;
-              const typed = slot.word.slice(0, slot.typedIndex);
-              const nextChar = slot.word[slot.typedIndex] ?? '';
-              const rest = slot.word.slice(slot.typedIndex + 1);
-
-              return (
-                <div
-                  key={slot.id}
-                  className={`relative rounded-lg border px-2 py-1.5 transition-colors overflow-hidden shrink-0 ${
-                    isLoading
-                      ? 'bg-stone-900/45 border-stone-800/80 opacity-60'
-                      : isMatched
-                      ? isEmp
-                        ? 'bg-amber-950/75 border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-                        : 'bg-stone-900 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.28)]'
-                      : isEmp
-                      ? 'bg-amber-950/45 border-amber-400/85 shadow-[0_0_10px_rgba(251,191,36,0.28)]'
-                      : 'bg-stone-900/85 border-stone-700/75'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        isLoading
-                          ? 'bg-stone-800 text-stone-500'
-                          : isEmp
-                          ? 'bg-amber-400 text-stone-950 shadow-[0_0_10px_rgba(251,191,36,0.75)]'
-                          : `${vis.badgeBg} text-slate-950`
-                      }`}
-                    >
-                      <WeaponIcon type={slot.type} className="w-5 h-5" />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1 leading-none">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wide truncate ${
-                            isEmp ? 'text-amber-300' : 'text-stone-400'
-                          }`}
-                        >
-                          {isLoading ? 'Đang nạp' : isEmp ? `★ ${vis.label}` : vis.label}
-                        </span>
-                      </div>
-
-                      {isLoading ? (
-                        <div className="mt-1.5 h-1.5 w-full rounded-full bg-stone-800 overflow-hidden">
-                          <div
-                            className="h-full bg-emerald-400/80 transition-all duration-75"
-                            style={{ width: `${Math.round(slot.reloadProgress * 100)}%` }}
-                          />
-                        </div>
-                      ) : (
-                        <div className="font-mono text-sm sm:text-base font-bold tracking-wide leading-tight truncate mt-0.5">
-                          <span className="text-emerald-400">{typed}</span>
-                          {nextChar && (
-                            <span
-                              className={
-                                isMatched
-                                  ? 'text-amber-300 underline decoration-2 underline-offset-2'
-                                  : 'text-white'
-                              }
-                            >
-                              {nextChar}
-                            </span>
-                          )}
-                          <span className="text-stone-200">{rest}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* BOTTOM HEAVY WEAPONS SECTION: Special (2-word) + Nuclear Missile (5-word) */}
-          <div className="mt-1.5 pt-1.5 border-t border-stone-700/80 shrink-0 flex flex-col gap-1.5">
-            {/* SPECIAL WEAPON SLOT (2-Word Activation: Mưa Gatling / Mưa Tên Lửa) */}
-            {specialSlot && (() => {
-              const isLoading = specialSlot.status === 'reloading';
-              const isMatched = !isLoading && specialSlot.typedIndex > 0;
-              const isEmp = !isLoading && specialSlot.empowered;
-              const typed = specialSlot.word.slice(0, specialSlot.typedIndex);
-              const nextChar = specialSlot.word[specialSlot.typedIndex] ?? '';
-              const rest = specialSlot.word.slice(specialSlot.typedIndex + 1);
-              const secsLeft = Math.max(
-                1,
-                Math.ceil(specialSlot.reloadDuration - specialSlot.reloadElapsed)
-              );
-
-              return (
-                <div
-                  ref={specialSlotRef}
-                  className={`rounded-lg border p-1.5 transition-colors ${
-                    isLoading
-                      ? 'bg-stone-900/55 border-stone-800 opacity-70'
-                      : isMatched
-                      ? isEmp
-                        ? 'bg-orange-950/80 border-amber-300 shadow-[0_0_16px_rgba(249,115,22,0.5)]'
-                        : 'bg-amber-950/75 border-amber-300 shadow-[0_0_14px_rgba(250,204,21,0.4)]'
-                      : isEmp
-                      ? 'bg-gradient-to-br from-orange-950/70 to-amber-950/60 border-orange-400/90'
-                      : 'bg-stone-900/95 border-amber-400/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        isLoading
-                          ? 'bg-stone-800 text-stone-500'
-                          : isEmp
-                          ? 'bg-orange-500 text-stone-950'
-                          : 'bg-amber-400 text-stone-950'
-                      }`}
-                    >
-                      <WeaponIcon type="special" empowered={isEmp} className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`text-[10px] font-extrabold uppercase tracking-wider truncate ${
-                          isLoading
-                            ? 'text-stone-400'
-                            : isEmp
-                            ? 'text-orange-300'
-                            : 'text-amber-300'
-                        }`}
-                      >
-                        {isLoading
-                          ? `Hồi chiêu ${secsLeft}s`
-                          : isEmp
-                          ? '★ Mưa Tên Lửa'
-                          : 'Mưa Gatling'}
-                      </div>
-                      <div className="text-[9px] text-stone-400 leading-none mt-0.5 truncate">
-                        {isLoading ? 'Vũ khí đặc biệt' : '2 từ • Góc phía trước'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {isLoading ? (
-                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-stone-800 overflow-hidden">
-                      <div
-                        className="h-full bg-amber-400/85 transition-all duration-75"
-                        style={{ width: `${Math.round(specialSlot.reloadProgress * 100)}%` }}
-                      />
-                    </div>
-                  ) : (
-                    <div className="mt-1 px-1.5 py-0.5 rounded bg-stone-950/85 border border-white/10 font-mono text-xs font-bold tracking-wide text-center truncate">
-                      <span className="text-emerald-400">{typed}</span>
-                      {nextChar && (
-                        <span
-                          className={
-                            isMatched
-                              ? 'text-amber-300 underline decoration-2 underline-offset-2'
-                              : 'text-white'
-                          }
-                        >
-                          {nextChar === ' ' ? '␣' : nextChar}
-                        </span>
-                      )}
-                      <span className="text-stone-200">{rest}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {/* NUCLEAR MISSILE SLOT (5-Word Sentence, 20s Start / 30s Cooldown, Empowerable) */}
-            {nuclearSlot && (() => {
-              const isLoading = nuclearSlot.status === 'reloading';
-              const isEmp = nuclearSlot.empowered;
-              const isMatched = !isLoading && nuclearSlot.typedIndex > 0;
-              const typed = nuclearSlot.word.slice(0, nuclearSlot.typedIndex);
-              const nextChar = nuclearSlot.word[nuclearSlot.typedIndex] ?? '';
-              const rest = nuclearSlot.word.slice(nuclearSlot.typedIndex + 1);
-              const secsLeft = Math.max(
-                1,
-                Math.ceil(nuclearSlot.reloadDuration - nuclearSlot.reloadElapsed)
-              );
-
-              return (
-                <div
-                  ref={nuclearSlotRef}
-                  className={`rounded-lg border p-1.5 transition-colors ${
-                    isLoading
-                      ? 'bg-stone-900/55 border-stone-800 opacity-75'
-                      : isMatched
-                      ? isEmp
-                        ? 'bg-gradient-to-br from-amber-950/95 via-rose-950/90 to-stone-950 border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.7)]'
-                        : 'bg-rose-950/90 border-red-400 shadow-[0_0_20px_rgba(239,68,68,0.65)]'
-                      : isEmp
-                      ? 'bg-gradient-to-br from-amber-950/85 via-rose-950/80 to-stone-950 border-amber-400/90 shadow-[0_0_18px_rgba(251,191,36,0.42)]'
-                      : 'bg-gradient-to-br from-rose-950/80 to-stone-950 border-red-500/80 shadow-[0_0_14px_rgba(239,68,68,0.28)]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        isLoading
-                          ? 'bg-stone-800 text-stone-500'
-                          : isEmp
-                          ? 'bg-gradient-to-br from-amber-300 via-orange-400 to-red-500 text-stone-950 shadow-[0_0_14px_rgba(251,191,36,0.85)]'
-                          : 'bg-red-500 text-yellow-200 shadow-[0_0_12px_rgba(239,68,68,0.75)]'
-                      }`}
-                    >
-                      <WeaponIcon type="nuclear" empowered={isEmp} className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`text-[10px] font-extrabold uppercase tracking-wider truncate ${
-                          isLoading
-                            ? 'text-stone-400'
-                            : isEmp
-                            ? 'text-amber-300'
-                            : 'text-red-300'
-                        }`}
-                      >
-                        {isLoading
-                          ? `Nạp hạt nhân ${secsLeft}s`
-                          : isEmp
-                          ? '★ Siêu Hạt Nhân'
-                          : 'Tên Lửa Hạt Nhân'}
-                      </div>
-                      <div
-                        className={`text-[9px] leading-none mt-0.5 truncate ${
-                          !isLoading && isEmp ? 'text-amber-200/85 font-semibold' : 'text-stone-400'
-                        }`}
-                      >
-                        {isLoading
-                          ? 'Chờ kích hoạt'
-                          : isEmp
-                          ? '5 từ • Quét sạch toàn bản đồ'
-                          : '5 từ • Hủy diệt diện rộng'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {isLoading ? (
-                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-stone-800 overflow-hidden">
-                      <div
-                        className="h-full bg-red-500/90 transition-all duration-75"
-                        style={{ width: `${Math.round(nuclearSlot.reloadProgress * 100)}%` }}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      className={`mt-1 px-1.5 py-1 rounded bg-stone-950/90 border font-mono text-[11px] font-bold tracking-wide text-center leading-snug break-words ${
-                        isEmp ? 'border-amber-400/50' : 'border-red-500/30'
-                      }`}
-                    >
-                      <span className="text-emerald-400">{typed}</span>
-                      {nextChar && (
-                        <span
-                          className={
-                            isMatched
-                              ? 'text-yellow-300 underline decoration-2 underline-offset-2'
-                              : 'text-white'
-                          }
-                        >
-                          {nextChar === ' ' ? '␣' : nextChar}
-                        </span>
-                      )}
-                      <span className="text-stone-200">{rest}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+          <div className="zd-rack">
+            <div className="zd-regular">
+              {regularAmmo.map(s=>weaponTile(s))}
+            </div>
+            <div className="zd-special" ref={specialSlotRef}>{specialSlot&&weaponTile(specialSlot)}</div>
+            <div className="zd-nuclear" ref={nuclearSlotRef}>{nuclearSlot&&weaponTile(nuclearSlot)}</div>
           </div>
         </aside>
       )}
 
       {/* TITLE & DIFFICULTY OVERLAY */}
       {phase === 'menu' && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-stone-950/90 border border-amber-500/35 shadow-2xl p-6 sm:p-8 text-center">
+        <div className="absolute inset-0 z-40 overflow-y-auto flex items-start justify-center bg-black/50 p-4">
+          <div className="my-auto w-full max-w-xl rounded-2xl bg-stone-950/90 border border-amber-500/35 shadow-2xl p-6 sm:p-8 text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-amber-400 mb-2">
               Chiến Trường Tiền Tuyến 2.5D
             </p>
@@ -2931,7 +2817,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
               Pháo Thủ Diệt Zombie
             </h1>
             <p className="mt-2 text-sm text-stone-300">
-              Gõ từ trong Kho Đạn để đổi súng và khai hỏa. Săn đạn <span className="text-amber-300 font-semibold">Cường Hóa</span>, gõ 2 từ xả <span className="text-orange-300 font-semibold">Mưa Đạn / Tên Lửa</span> và gõ 5 từ phóng <span className="text-red-400 font-semibold">Tên Lửa Hạt Nhân</span>!
+              Gõ từ trên đầu Zombie để bắn. Nhìn phím sáng để đặt đúng ngón tay. Dùng Backspace để sửa. Gõ 2 từ để gọi mưa đạn, 5 từ để phóng tên lửa hạt nhân.
             </p>
 
             {/* 5 Difficulty Selector Cards */}
@@ -2960,6 +2846,17 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
               })}
             </div>
 
+            <label className="zd-guide-choice">
+              Hướng dẫn đặt tay
+              <select value={guideOverride??'auto'} onChange={e=>setGuideOverride(e.target.value==='auto'?null:e.target.value as GuideMode)}>
+                <option value="auto">Tự động · {({large:'Tay 3D lớn',hands:'Tay 3D',keys:'Bàn phím',finger:'Tên ngón',off:'Tắt'})[guideByDifficulty[difficulty]]}</option>
+                <option value="large">Bàn tay 3D lớn</option>
+                <option value="hands">Bàn tay 3D</option>
+                <option value="keys">Chỉ bàn phím</option>
+                <option value="finger">Chỉ tên ngón</option>
+                <option value="off">Tắt</option>
+              </select>
+            </label>
             <div className="mt-3 flex items-center justify-center gap-3 text-xs text-slate-300">
               <span>{currentDiffCfg.subtitle}</span>
               <span className="text-slate-600">•</span>
@@ -3110,7 +3007,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
         const vh = tutLayout.vh;
         if (tutStep === 'regular_ammo') {
           const rect = tutLayout.regularRect ?? { x: 14, y: 92, w: 204, h: 310 };
-          const firstReady = regularAmmo.find((s) => s.status === 'ready') ?? regularAmmo[0];
+          const firstReady = regularAmmo.find(s=>s.id===suggested && s.status==="ready") ?? regularAmmo.find((s) => s.status === 'ready') ?? regularAmmo[0];
           const sampleWord = firstReady?.word ?? 'ban';
           return (
             <TypingSpotlightTutorial
@@ -3122,7 +3019,7 @@ const ZombieDefenseGame: React.FC<ZombieDefenseGameProps> = ({ onExit }) => {
               keyIcon="letters"
               keyHintText={sampleWord[0]?.toUpperCase() || 'A'}
               title="Zombie xuất hiện! Gõ từ để bắn"
-              subtitle={`Zombie đang tạm dừng — gõ "${sampleWord}" (hoặc ô sáng bất kỳ) để bắn thẳng vào mục tiêu!`}
+              subtitle={`Gõ “${sampleWord}” ở ô sáng phía dưới để bắn Zombie mang từ đó. Chữ đúng sẽ chuyển màu xanh.`}
               badgeLabel="Bước 1/1"
               stepIndex={1}
               totalSteps={1}

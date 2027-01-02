@@ -4,47 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Go10Ngon - Luyện Gõ 10 Ngón</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-      tailwind.config = {
-        theme: {
-          extend: {
-            colors: {
-              primary: '#3b82f6',
-              secondary: '#10b981',
-              accent: '#f59e0b',
-              dark: '#1e293b',
-              'kid-blue': '#60a5fa',
-              'kid-yellow': '#fcd34d',
-              'kid-pink': '#f472b6',
-            },
-            animation: {
-              'pulse-fast': 'pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-              'fall': 'fall 5s linear forwards',
-              'bounce-in': 'bounceIn 0.5s cubic-bezier(0.8, 0, 1, 1)',
-            },
-            keyframes: {
-              fall: {
-                '0%': { transform: 'translateY(-20px)', opacity: '0' },
-                '10%': { opacity: '1' },
-                '100%': { transform: 'translateY(100vh)', opacity: '1' },
-              },
-              bounceIn: {
-                '0%, 100%': { transform: 'scale(1)' },
-                '50%': { transform: 'scale(1.1)' },
-              }
-            }
-          },
-        },
-      };
-    </script>
+    
     <style>
-      @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Roboto+Mono:wght@400;700&family=Inter:wght@400;600;800&family=Quicksand:wght@500;700&display=swap');
+
+      .font-vn-display {
+        font-family: 'Be Vietnam Pro', 'Plus Jakarta Sans', sans-serif;
+      }
       .font-display-scifi {
-        font-family: 'Chakra Petch', 'Plus Jakarta Sans', sans-serif;
+        font-family: 'Chakra Petch', 'Be Vietnam Pro', 'Plus Jakarta Sans', sans-serif;
       }
       .font-hud {
-        font-family: 'Plus Jakarta Sans', 'Quicksand', sans-serif;
+        font-family: 'Be Vietnam Pro', 'Plus Jakarta Sans', 'Quicksand', sans-serif;
       }
       body {
         font-family: 'Quicksand', 'Inter', sans-serif;
@@ -69,17 +39,7 @@
         background: #64748b;
       }
     </style>
-  <script type="importmap">
-{
-  "imports": {
-    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.30.0",
-    "react/": "https://aistudiocdn.com/react@^19.2.0/",
-    "react": "https://aistudiocdn.com/react@^19.2.0",
-    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/"
-  }
-}
-</script>
-<link rel="stylesheet" href="/index.css">
+  
 </head>
   <body class="h-screen overflow-hidden bg-gradient-to-br from-blue-100 via-indigo-50 to-purple-100">
     <div id="root" class="h-full"></div>

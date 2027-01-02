@@ -1,0 +1,40 @@
+.sv-hand-demo,.sv-warm-dialog{font-family:"Baloo 2 Variable",sans-serif;font-weight:800;color:#112956;background:linear-gradient(145deg,#fff,#dff3ff);border:2px solid white;border-radius:23px;box-shadow:0 3px #b6dcff,0 9px 24px #1251a728;overflow:hidden}
+.sv-hand-demo{width:min(100%,430px);padding:8px 12px 0;container-type:inline-size}
+.sv-hand-zone{position:relative;aspect-ratio:10/5.55;margin-top:6px}
+.sv-hands{position:absolute;width:100%;aspect-ratio:10/5.23;left:0;top:9%;pointer-events:none;filter:drop-shadow(0 3px 3px #62290040)}
+.sv-hand-zone button{width:9%;height:20%;top:0;position:absolute;border-radius:2cqw;font-size:4.6cqw;color:#112956;box-shadow:inset 0 2px 4px #fffa,0 1cqw #19356950;background-image:linear-gradient(#ffffffe0,#fff3);display:grid;place-items:center;padding-bottom:2.2cqw}
+.sv-hand-zone button:nth-of-type(9){width:24%;top:29%;height:16%;font-size:3cqw}
+.sv-hand-zone button:nth-of-type(4):after,.sv-hand-zone button:nth-of-type(5):after{content:"";width:40%;height:2px;background:teal;position:absolute;bottom:26%}
+.sv-hand-zone button.lit{outline:3px solid #1456ff}
+.sv-hand-zone button:active{translate:0 3px}
+.sv-demo-head,.sv-intro{display:flex;align-items:center;justify-content:space-between}
+.sv-hand-message{font:800 clamp(11px,3.4cqw,17px) "Baloo 2 Variable",sans-serif}
+.sv-hand-message b{padding:0 6px;border-radius:6px;background:#c7efff}
+.sv-warm-button{color:white;background:linear-gradient(135deg,#2081ff,#1132d6);padding:4px 9px;border-radius:24px;font-size:3.45cqw}
+.sv-warm-dialog{width:min(640px,96vw);max-height:96dvh;overflow:auto;margin:auto;padding:14px 4px 0}
+.sv-warm-dialog>.sv-demo-head,.sv-intro{margin:0 4% 10px}
+.sv-warm-dialog>.sv-demo-head button{background:#daf;border-radius:50%;width:36px;font-size:23px}
+.sv-intro{padding:8px 12px;border-radius:16px;background:#e8f7ff;font-size:clamp(14px,3vw,20px)}
+.sv-intro img{width:16%}.sv-intro small{display:block;font-size:70%}.sv-intro strong{color:#1554ff}
+.sv-warm-dialog .sv-hand-demo{width:100%;background:none;border:none;box-shadow:none;padding:0 4%}
+.sv-warm-dialog .sv-demo-head>b{font-size:3cqw}
+.sv-result{text-align:center;padding:36px}
+.sv-home dialog::backdrop{background:#061d54a3;backdrop-filter:blur(5px)}
+.sv-lesson-guide{width:min(100%,85vh,740px);text-align:center;align-self:center;margin:32px auto 6px;container-type:inline-size}
+.sv-key-hands{position:relative;aspect-ratio:15/7.4;margin-top:8px}
+.sv-key-hands .sv-hands{top:0;aspect-ratio:15/7.4;opacity:.78;mask-image:linear-gradient(black 82%,transparent)}
+.sv-board{position:absolute;inset:0 0 auto;border-radius:2cqw;background:linear-gradient(#f3f8ff,#c4dcfa);box-shadow:0 3px #a2c0de;padding-bottom:1cqw}
+.sv-board>div{display:flex;height:6.6667cqw;justify-content:center}
+.sv-board span{display:grid;align-content:center;font:800 1.95cqw/1 "Baloo 2 Variable",sans-serif;border:.3cqw solid #edf6ff;box-shadow:inset 0 -.36cqw #20336130;border-radius:1.3cqw}
+.sv-board span small{font-size:1.45cqw}.sv-board span.lit{color:white}
+.sv-board .sv-key-label{position:relative;z-index:3;font-style:normal;text-shadow:0 1px 2px #092456,0 0 3px #092456}
+.sv-board span:nth-child(1),.sv-board span:last-child{font-size:1.55cqw}
+.sv-burst,.sv-burst i{position:absolute;left:50%;top:50%;pointer-events:none}
+.sv-burst b{position:absolute;color:#ffba00;font:24px sans-serif;animation:sv-star .85s both}
+@keyframes sv-star{from{transform:translateY(-16px)}to{transform:translateY(-114px);opacity:0}}
+@media(max-height:620px){.sv-lesson-guide{width:min(100%,60vh)}.sv-warm-dialog{width:min(96vw,100vh)}}
+.sv-hand-zone output{position:absolute;left:40%;width:20%;text-align:center;top:5%;font-size:3cqw;color:#996300}
+.sv-hand-zone .earned:before{content:"★";position:absolute;right:0;top:-1.8cqw;color:#ff9f00;font-size:3cqw}
+.sv-board span{align-content:start;padding-top:.6cqw}
+.sv-board span:only-child{width:46%!important}
+.sv-board>div:nth-child(3) span{padding-top:.25cqw}

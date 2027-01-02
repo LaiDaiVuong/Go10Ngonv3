@@ -1,3 +1,4 @@
+import GameCoach, {type KeyFeedback} from './GameCoach';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -256,6 +257,7 @@ const OVERDRIVE_MULTIPLIERS = [1, 2, 3, 4];
 const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
   const initialSaved = useRef<SavedHyperWarpData>(loadSavedData());
 
+  const coachFeedback = useRef<KeyFeedback | null>(null);
   const [phase, setPhase] = useState<GamePhase>('menu');
   const wordMode: WordMode = 'vi_no_accent';
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialSaved.current.difficulty);
@@ -1422,6 +1424,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
           g.totalKeystrokes += 1;
           g.combo = 0;
           g.overdriveTier = 0;
+          coachFeedback.current?.(value.slice(-1),false);
           hyperWarpAudio.playError();
           setInputErrorFlash(true);
           window.setTimeout(() => setInputErrorFlash(false), 180);
@@ -1436,6 +1439,9 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
       const activeWord = target.words[target.wordIndex] || '';
       const match = evaluateWordMatch(value, activeWord, g.wordMode);
 
+      if (value.length > g.typedBuffer.length && (match.isExactComplete || match.isValidPrefix)) {
+        coachFeedback.current?.(value.slice(-1),true);
+      }
       if (match.isExactComplete) {
         g.correctKeystrokes += 1;
         g.totalKeystrokes += 1;
@@ -1469,6 +1475,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
         g.totalKeystrokes += 1;
         g.combo = 0;
         g.overdriveTier = 0;
+        coachFeedback.current?.(value.slice(-1),false);
         hyperWarpAudio.playError();
         setInputErrorFlash(true);
         window.setTimeout(() => setInputErrorFlash(false), 180);
@@ -1618,7 +1625,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -1820,7 +1827,8 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     resizeObserver.observe(mount);
 
     // 6. Frame-rate Independent Animation Loop with Software-WebGL Pacing
-    const clock = new THREE.Clock();
+    const startTime = performance.now();
+    let lastTime = startTime;
     let frameId = 0;
     let disposed = false;
     let hudTickAccumulator = 0;
@@ -1852,8 +1860,10 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
     const tick = () => {
       if (disposed) return;
 
-      const rawDt = Math.min(clock.getDelta(), 0.08);
-      const elapsed = clock.getElapsedTime();
+      const now = performance.now();
+      const rawDt = Math.min((now - lastTime) / 1000, 0.08);
+      lastTime = now;
+      const elapsed = (now - startTime) / 1000;
 
       // Smooth time dilation recovery (slow-motion on Nova / Boss explosion)
       if (g.slowMoTimer > 0) {
@@ -3064,6 +3074,13 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
   const novaReady = hud.novaCharge >= 100;
 
   return (
+    <GameCoach phase={phase} difficulty={difficulty} feedback={coachFeedback}
+      readTarget={()=>{
+        const locked = labels.find(l => l.isLocked);
+        const sample = tutorialStep === 'type_first' && labels.find(l => l.word === tutorialSpot?.word);
+        const label = locked || sample || labels.find(l => l.danger) || labels[0];
+        if (label) return {word: label.word, typedIndex: Math.max(label.exactMatchLen, label.baseMatchLen)};
+      }}>
     <div
       className="relative w-full h-full overflow-hidden select-none bg-[#060913] text-slate-100 font-hud"
       onClick={() => {
@@ -3822,6 +3839,7 @@ const HyperWarp3DGame: React.FC<HyperWarp3DGameProps> = ({ onExit }) => {
 
       {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="cyan" />}
     </div>
+    </GameCoach>
   );
 };
 

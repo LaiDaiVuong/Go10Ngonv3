@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -598,7 +599,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
     renderer.toneMappingExposure = 0.76;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const domEl = renderer.domElement;
     domEl.style.display = 'block';
@@ -1866,7 +1867,10 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
   const maxPossibleStars = OCEAN_STAGES.length * 3;
   const hasNextStage = hud.stageId < OCEAN_STAGES.length;
 
+  // The stage tracks the submarine's destination. Inversion changes the physical gesture.
+  const tutorialWheelUp = (tutorialStep === 'scroll_up') !== invertScroll;
   return (
+    <GameCoach phase={phase} mouse="scroll" step={tutorialStep} invert={invertScroll}>
     <div
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
       className="relative w-full h-full overflow-hidden bg-slate-950 select-none text-slate-100"
@@ -2031,17 +2035,9 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
           preferredDock="top"
           viewportWidth={tutorialSpot.vw}
           viewportHeight={tutorialSpot.vh}
-          gesture={tutorialStep === 'scroll_up' ? 'scroll_up' : 'scroll_down'}
-          title={
-            tutorialStep === 'scroll_up'
-              ? 'Cuộn con lăn chuột LÊN'
-              : 'Cuộn con lăn chuột XUỐNG'
-          }
-          subtitle={
-            tutorialStep === 'scroll_up'
-              ? 'Lăn bánh xe lên trên để đưa tàu ngầm nổi lên'
-              : 'Lăn bánh xe xuống dưới để đưa tàu ngầm lặn xuống'
-          }
+          gesture={tutorialWheelUp ? 'scroll_up' : 'scroll_down'}
+          title={tutorialWheelUp ? 'Cuộn con lăn chuột LÊN' : 'Cuộn con lăn chuột XUỐNG'}
+          subtitle={tutorialStep === 'scroll_up' ? 'Đưa tàu ngầm nổi lên theo mũi tên' : 'Đưa tàu ngầm lặn xuống theo mũi tên'}
           stepIndex={tutorialStep === 'scroll_up' ? 1 : 2}
           totalSteps={2}
           accent="cyan"
@@ -2399,6 +2395,7 @@ const OceanDiverGame: React.FC<OceanDiverGameProps> = ({ onExit }) => {
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

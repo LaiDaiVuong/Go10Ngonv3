@@ -1,3 +1,4 @@
+import GameCoach, {type KeyFeedback} from './GameCoach';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
 import {
@@ -235,6 +236,7 @@ const GearIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) =
 );
 
 const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
+  const coachFeedback = useRef<KeyFeedback | null>(null);
   const [phase, setPhase] = useState<GamePhase>('menu');
   const [difficulty, setDifficulty] = useState<DifficultyKey>('easy');
   const [muted, setMuted] = useState<boolean>(() => loadMutedPreference());
@@ -925,6 +927,7 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
         );
         if (matches.length === 0) {
           sim.combo = 0;
+          coachFeedback.current?.(key,false);
           bubbleAudio.playError();
           syncHud();
           return;
@@ -939,12 +942,14 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
       if (key !== expected) {
         sim.combo = 0;
         target.errorPulse = 1;
+        coachFeedback.current?.(key,false);
         bubbleAudio.playError();
         syncHud();
         return;
       }
 
       // Correct character!
+      coachFeedback.current?.(key,true);
       target.typedIndex += 1;
       target.hitPulse = 1;
       sim.combo += 1;
@@ -1018,6 +1023,13 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
     hud.lives <= 1 ? 'Nguy kịch' : hud.lives === 2 && hud.maxLives > 2 ? 'Cảnh báo' : null;
 
   return (
+    <GameCoach phase={phase} difficulty={difficulty} feedback={coachFeedback}
+      readTarget={()=>{
+        const sim = simRef.current;
+        return sim.bubbles.find(b => b.id === sim.lockedBubbleId)
+          ?? sim.bubbles.find(b => tutorialStep !== 'none' && b.word === tutorialSpot?.word)
+          ?? sim.bubbles.filter(b => b.y < 1.05).sort((a,b) => a.y - b.y)[0];
+      }}>
     <div
       ref={containerRef}
       className="relative w-full h-full overflow-hidden bg-[#082f49] text-slate-100 select-none font-hud"
@@ -1448,6 +1460,7 @@ const BubbleGame: React.FC<BubbleGameProps> = ({ onExit }) => {
 
       {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="amber" />}
     </div>
+    </GameCoach>
   );
 };
 

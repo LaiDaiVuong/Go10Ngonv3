@@ -1,3 +1,4 @@
+import GameCoach, {type KeyFeedback} from './GameCoach';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
 import {
@@ -178,6 +179,7 @@ const WeaponIcon: React.FC<{ type: SpaceWeaponType; className?: string }> = ({ t
 };
 
 const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => {
+  const coachFeedback = useRef<KeyFeedback | null>(null);
   const [gameState, setGameState] = useState<GameState>('menu');
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [gameMode, setGameMode] = useState<GameMode>('campaign');
@@ -1742,6 +1744,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
       if (activeTargetId !== null) {
         if (activeTargetId === 'missile') {
           const expected = missileSentence[missileTypedIndex];
+          coachFeedback.current?.(char, char === expected);
           if (char === expected) {
             const nextIdx = missileTypedIndex + 1;
             if (nextIdx >= missileSentence.length) {
@@ -1761,6 +1764,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           const wType = activeTargetId as SpaceWeaponType;
           const word = weaponWords[wType];
           const idx = missileTypedIndex;
+          coachFeedback.current?.(char, char === word[idx]);
           if (char === word[idx]) {
             const nextIdx = idx + 1;
             if (nextIdx >= word.length) {
@@ -1783,6 +1787,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
           const targetItem = itemsRef.current.find((i) => i.id === activeTargetId);
           if (targetItem) {
             const expected = targetItem.word[targetItem.typedIndex];
+            coachFeedback.current?.(char, charLower === expected);
             if (charLower === expected) {
               const nextIdx = targetItem.typedIndex + 1;
               if (nextIdx >= targetItem.word.length) {
@@ -1803,6 +1808,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
 
       // 1. Nuke Missile (Special Symbol)
       if (missileCountRef.current > 0 && missileSentence.startsWith(char)) {
+        coachFeedback.current?.(char,true);
         if (missileSentence.length === 1) {
           launchMissile();
         } else {
@@ -1816,6 +1822,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
       // 2. Falling Loot Items (Words)
       const matchingItem = itemsRef.current.find((i) => i.word.startsWith(charLower));
       if (matchingItem) {
+        coachFeedback.current?.(char,true);
         if (matchingItem.word.length === 1) {
           collectItem(matchingItem);
         } else {
@@ -1830,6 +1837,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
       const targetWeapon = (Object.keys(weaponWords) as SpaceWeaponType[]).find(
         (w) => w !== currentWeapon && weaponWords[w].startsWith(char)
       );
+      coachFeedback.current?.(char,!!targetWeapon);
       if (targetWeapon) {
         if (weaponWords[targetWeapon].length === 1) {
           currentWeaponRef.current = targetWeapon;
@@ -1883,6 +1891,24 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
       : 'text-amber-300';
 
   return (
+    <GameCoach phase={gameState} difficulty={difficulty} feedback={coachFeedback}
+      idle="Dùng ← → để lái tàu"
+      readTarget={()=>{
+        if (isPlayerDeadRef.current || nukeStateRef.current.active || tutStep === 'move_ship') return;
+        if (activeTargetId === 'missile' || tutStep === 'nuke_btn')
+          return {word: missileSentence, typedIndex: missileTypedIndex, label: 'Tên lửa'};
+        if (typeof activeTargetId === 'string')
+          return {word: weaponWords[activeTargetId], typedIndex: missileTypedIndex, label: 'Đổi vũ khí'};
+        const item = activeTargetId !== null
+          ? itemsRef.current.find(i => i.id === activeTargetId)
+          : itemsRef.current[0];
+        if (item && tutStep !== 'weapon_dock')
+          return {word:item.word, typedIndex:activeTargetId === null ? 0 : item.typedIndex, label:'Nhặt vật phẩm'};
+        if (tutStep === 'weapon_dock') {
+          const id = (Object.keys(weaponWords) as SpaceWeaponType[]).find(w => w !== currentWeapon);
+          if (id) return {word:weaponWords[id],typedIndex:0,label:'Đổi vũ khí'};
+        }
+      }}>
     <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[#040616] text-slate-100 select-none">
       {/* 60FPS HiDPI Deep-Space Canvas */}
       <canvas ref={canvasRef} className="block w-full h-full" />
@@ -2416,6 +2442,7 @@ const SpaceExpeditionGame: React.FC<SpaceExpeditionGameProps> = ({ onExit }) => 
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

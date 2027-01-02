@@ -1,3 +1,4 @@
+import GameCoach, {type KeyFeedback} from './GameCoach';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GAME_WORDS } from '../constants';
 import {
@@ -298,6 +299,7 @@ const GearIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) =
 );
 
 const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
+  const coachFeedback = useRef<KeyFeedback | null>(null);
   const [phase, setPhase] = useState<GamePhase>('menu');
   const [difficulty, setDifficulty] = useState<DifficultyKey>('normal');
   const [muted, setMuted] = useState<boolean>(() => loadMutedPreference());
@@ -1102,6 +1104,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
         );
         if (matches.length === 0) {
           sim.combo = 0;
+          coachFeedback.current?.(key,false);
           hyperWarpAudio.playError();
           syncHud();
           return;
@@ -1117,6 +1120,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
       if (key !== expected) {
         sim.combo = 0;
         target.errorPulse = 1;
+        coachFeedback.current?.(key,false);
         hyperWarpAudio.playError();
         setErrorShakeId(target.id);
         if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current);
@@ -1137,6 +1141,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
       sim.cannonAngle += (aimAngle - sim.cannonAngle) * 0.72;
 
       const tip = getCannonTipPosition(sim.width, sim.height, sim.cannonAngle, 0);
+      coachFeedback.current?.(key,true);
       target.typedIndex += 1;
       target.hitFlash = 1;
       sim.cannonRecoil = 1;
@@ -1262,6 +1267,13 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
     hud.armor <= 1 ? 'Nguy kịch' : hud.armor === 2 && hud.maxArmor > 2 ? 'Cảnh báo' : null;
 
   return (
+    <GameCoach phase={phase} difficulty={difficulty} feedback={coachFeedback}
+      readTarget={()=>{
+        const sim = simRef.current;
+        return sim.enemies.find(e => e.id === sim.lockedEnemyId)
+          ?? sim.enemies.find(e => tutorialStep === 'type_drone' && e.word === tutorialSpot?.word)
+          ?? sim.enemies.filter(e => e.x < 1.01).sort((a,b) => a.x - b.x)[0];
+      }}>
     <div
       ref={containerRef}
       className="relative w-full h-full overflow-hidden bg-[#050914] text-slate-100 select-none font-hud"
@@ -1721,6 +1733,7 @@ const DinoGame: React.FC<DinoGameProps> = ({ onExit }) => {
 
       {tutorialToast && <TypingTutorialToast message={tutorialToast} accent="cyan" />}
     </div>
+    </GameCoach>
   );
 };
 

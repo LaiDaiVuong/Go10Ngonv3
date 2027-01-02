@@ -1,0 +1,69 @@
+.sv-home{--bg:white;--pale:#e9f6ff;--ink:#0d1d48;--blue:#1555f1;height:100%;overflow:auto;overflow-x:hidden;background:var(--bg);color:var(--ink);font:800 18px/1.25 'Baloo 2 Variable',sans-serif;scroll-padding-top:70px}
+.sv-home[data-night=true]{--bg:#102046;--pale:#162d59;--ink:#f1f7ff;--blue:#81cfff}
+.sv-wrap{width:min(90%,1320px);margin:auto}
+.sv-home em{font-style:normal;color:var(--blue);position:relative}
+.sv-home p,.sv-home small{font-family:'Nunito Variable',sans-serif;font-weight:800;opacity:.82}
+.sv-home button{transition:transform .2s,box-shadow .2s,color .2s;font-weight:800}
+.sv-home button:focus-visible{outline:3px solid #ff9700;outline-offset:3px}
+.sv-header{position:sticky;top:0;z-index:15;box-shadow:0 4px 16px #0943a00b;background:var(--bg)}
+.sv-header .sv-wrap,.sv-header nav,.sv-tools,.sv-brand,.sv-switch,.sv-hero .sv-wrap,.sv-actions,.sv-title,.sv-record{display:flex;align-items:center;justify-content:space-between}
+.sv-header .sv-wrap{height:66px}
+.sv-brand{font-size:clamp(21px,2.25vw,32px);letter-spacing:-1px}
+.sv-brand img{width:clamp(90px,9vw,125px);height:48px;object-fit:contain;border-right:2px solid #cde;padding-right:14px;margin-right:14px}
+.sv-header nav{gap:2.6vw}.sv-tools{gap:14px}.sv-theme{font-size:28px;color:var(--blue)}
+.sv-switch{padding:3px;border-radius:15px;border:1px solid #cfe0ef;font-size:15px}
+.sv-switch button{padding:7px 15px;border-radius:11px}
+.sv-switch [aria-pressed=true],.sv-start,.sv-games b,.sv-islands b{background:linear-gradient(128deg,#186cff,#0c36e5);color:#fff;box-shadow:0 3px 7px #1555ef32}
+.sv-hero{background:url(/home/sky.png) center/cover;color:#0d1d48;--blue:#1555f1}
+.sv-hero .sv-wrap{padding:2.2vw 1vw;position:relative}
+.sv-copy{width:47%;z-index:1}
+.sv-hero h1{font-size:clamp(34px,4.35vw,67px);letter-spacing:-.035em;line-height:1.12}
+.sv-hero em:after,#lop-hoc em:after{content:"";position:absolute;background:#ffc400;height:.105em;bottom:.18em;left:2%;width:56%;border-radius:100%;transform:rotate(-3deg)}
+.sv-hero p{font-size:clamp(14px,1.43vw,21px);margin:12px 0 20px}
+.sv-actions{justify-content:flex-start;gap:4%;margin-bottom:22px}
+.sv-actions button,.sv-start{font-size:clamp(16px,1.63vw,25px);padding:.62em .4em;width:45%;border-radius:.8em;box-shadow:0 5px #0b37bf,0 10px 18px #22529c33}
+.sv-actions .sv-play{background:white;box-shadow:0 5px #83afde,0 10px 18px #22529c33}
+.sv-pilot{width:53%;animation:flight 4s ease-in-out infinite}
+@keyframes flight{50%{transform:translateY(-13px) rotate(1.5deg)}}
+.sv-block{padding:34px 0 44px}
+.sv-home h2{font-size:clamp(25px,2.85vw,42px);letter-spacing:-.025em;line-height:1.2}
+.sv-modes,.sv-games,.sv-islands{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:18px}
+.sv-modes button{background:linear-gradient(125deg,#dff7ff,#b5ebff);color:#0d1d48;border-radius:24px;padding:10px 0 17px;font-size:clamp(17px,2vw,28px)}
+.sv-modes button:nth-child(2){background:linear-gradient(125deg,#e2fff7,#baf7dd)}
+.sv-modes button:nth-child(3){background:linear-gradient(125deg,#fffadd,#fff0a9)}
+.sv-modes button:nth-child(4){background:linear-gradient(125deg,#f6ecff,#e6d3ff)}
+.sv-modes i,.sv-islands i{display:block;background:url(/home/icons.png) no-repeat;background-size:200% 200%;width:60%;aspect-ratio:1.5;margin:auto}
+.sv-home small{display:block;font-size:70%}
+#islands,#lop-hoc{background:var(--pale)}
+.sv-title,.sv-record{flex-wrap:wrap;gap:12px}
+.sv-record b{background:var(--bg);padding:8px 12px;border-radius:12px;font-size:16px}
+.sv-block p{margin:12px 0 26px;font-size:16px}
+.sv-islands{grid-template-columns:repeat(7,1fr);gap:6px;padding-bottom:24px}
+.sv-islands button{position:relative;font-size:clamp(13px,1.23vw,19px)}
+.sv-islands button:nth-child(even){top:21px}
+.sv-islands i{background-image:url(/home/islands.png);background-size:400% 200%;aspect-ratio:1;width:90%}
+.sv-islands b{position:absolute;bottom:26%;left:6%;border:3px solid white;width:2.2em;height:2.2em;display:grid;place-items:center;border-radius:50%}
+.sv-games button,.sv-photo-grid button{box-shadow:0 4px #205ca117,0 6px 18px #23539f1a;border-radius:22px;overflow:hidden;text-align:left;border:1px solid #d2e2f2;background:var(--bg)}
+.sv-games img{width:100%;aspect-ratio:1.6;object-fit:cover}
+.sv-games button>div{padding:12px 14px}
+.sv-games b{float:right;border-radius:50%;padding:8px 10px;font-size:14px}
+.sv-games small{font-size:14px}
+#lop-hoc{background-image:radial-gradient(#448bf438 1px,transparent 1px);background-size:20px 20px}
+#lop-hoc .sv-wrap>img{float:right;width:15%;margin-top:-20px}
+#lop-hoc em:after{width:100%;bottom:0}
+.sv-track{clear:both;overflow:hidden;padding:8px 0 16px}
+.sv-photo-grid{display:flex;width:calc(100% + 18px);animation:sv-roll 11s linear infinite}
+.sv-photo-grid button{flex:none;width:calc(100% / 3 - 18px);margin-right:18px;padding:7px;font-size:clamp(16px,1.55vw,23px)}
+.sv-photo-grid strong{display:block;padding:12px 7px 6px}
+@keyframes sv-roll{to{transform:translateX(-133.333333%)}}
+.sv-photo{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px}
+#lop-hoc dialog .sv-photo{aspect-ratio:auto;max-height:75vh;object-fit:contain}
+#lop-hoc dialog{width:min(600px,94vw);border-radius:22px;background:white;color:#122550;margin:auto;padding:14px}
+#lop-hoc dialog button{position:absolute;right:22px;top:22px;background:white;border-radius:50%;width:36px;font-size:28px}
+.sv-home section[tabindex="-1"]:focus{outline:none}
+@media(hover:hover){.sv-header nav button:hover{color:var(--blue)}.sv-games button:hover,.sv-modes button:hover,.sv-islands button:hover,.sv-actions button:hover,.sv-photo-grid button:hover{transform:translateY(-5px)}}
+@media(max-width:1000px){.sv-header nav{gap:15px;font-size:16px}.sv-switch button{padding:6px 10px}.sv-games{grid-template-columns:repeat(3,1fr)}.sv-hero .sv-wrap{width:96%}.sv-copy{width:51%}.sv-pilot{width:49%}}
+@media(max-width:900px){.sv-header .sv-wrap{flex-wrap:wrap;height:auto;padding:6px 0}.sv-header nav{width:100%;order:3;justify-content:space-around}.sv-home{scroll-padding-top:84px}.sv-modes,.sv-games{grid-template-columns:repeat(2,1fr)}.sv-islands{grid-template-columns:repeat(4,1fr)}.sv-islands button:nth-child(even){top:0}.sv-photo-grid button{width:calc(50% - 18px)}.sv-photo-grid{animation-name:roll2;animation-duration:10s}@keyframes roll2{to{transform:translateX(-200%)}}}
+@media(max-width:690px){.sv-hero .sv-wrap{justify-content:center;padding:24px 0}.sv-hero{background-position:32% center}.sv-copy{width:94%;text-align:center}.sv-pilot{display:none}.sv-hero h1{font-size:8.9vw}.sv-hand-demo{margin:auto}.sv-actions{justify-content:center}.sv-header .sv-wrap{width:96%}.sv-header nav{font-size:3.55vw;gap:2px}.sv-brand img{width:17vw;margin-right:6px;padding-right:5px;height:36px}.sv-tools{gap:6px}.sv-switch{font-size:clamp(11px,3vw,14px)}.sv-switch button{padding:6px 2vw}.sv-games,.sv-modes{gap:10px}.sv-games button>div{padding:8px;font-size:14px}.sv-games b{display:none}.sv-block{padding:24px 0}.sv-record{gap:6px}.sv-record b{padding:5px;font-size:12px}.sv-islands{grid-template-columns:repeat(3,1fr)}.sv-photo-grid button{width:calc(100% - 18px)}.sv-photo-grid{animation-name:roll1;animation-duration:10s}@keyframes roll1{to{transform:translateX(-400%)}}#lop-hoc .sv-wrap>img{display:none}}
+@media(prefers-reduced-motion:reduce){.sv-pilot,.sv-burst b{animation:none}.sv-photo-grid{animation-timing-function:steps(4)}}
+.sv-home[data-paused=true] .sv-pilot{animation:none}

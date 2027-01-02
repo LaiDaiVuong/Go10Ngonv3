@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -333,7 +334,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
     renderer.toneMappingExposure = 1.1;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const domEl = renderer.domElement;
     domEl.style.display = 'block';
@@ -1372,6 +1373,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
   const hasNextStage = hud.stageId < DRAG_STAGES.length;
 
   return (
+    <GameCoach phase={phase} mouse="drag" step={tutorialStep}>
     <div
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
       className="relative w-full h-full overflow-hidden bg-slate-950 select-none text-slate-100"
@@ -1696,6 +1698,7 @@ const PhoenixDragDropGame: React.FC<PhoenixDragDropGameProps> = ({ onExit }) => 
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

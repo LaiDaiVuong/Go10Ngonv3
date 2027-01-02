@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -437,7 +438,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
     renderer.toneMappingExposure = 0.86; // Vibrant yet calm low-glare underwater exposure
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const initW = Math.max(container.clientWidth, 320);
     const initH = Math.max(container.clientHeight, 240);
@@ -1819,6 +1820,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
   const hasNextStage = hud.stageId < FISH_STAGES.length;
 
   return (
+    <GameCoach phase={phase} mouse="fish" step={tutorialStep}>
     <div
       onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
@@ -2349,6 +2351,7 @@ const FishFrenzyGame: React.FC<FishFrenzyGameProps> = ({ onExit }) => {
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 

@@ -1,19 +1,19 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Finger, Lesson, TypingStats } from '../types';
-import { KEYBOARD_ROWS, FINGER_NAMES_VI } from '../constants';
+import { Lesson, TypingStats } from '../types';
+
 import { getActiveTypingHint, InputMethod } from '../utils/vietnameseTyping';
-import VirtualKeyboard from './VirtualKeyboard';
-import HandVisuals from './HandVisuals';
+import { KeyboardGuide } from './HandGuide';
 
 interface TypingAreaProps {
+  paused: boolean;
   lesson: Lesson;
   inputMethod: InputMethod;
   onComplete: (stats: TypingStats) => void;
   onExit: () => void;
 }
 
-const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete, onExit }) => {
+const TypingArea: React.FC<TypingAreaProps> = ({ paused, lesson, inputMethod, onComplete, onExit }) => {
   const [input, setInput] = useState('');
   const [isComposing, setIsComposing] = useState(false);
   const [startTime, setStartTime] = useState<number | null>(null);
@@ -34,34 +34,6 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
   const isFinished = !isComposing && input.length === targetText.length && !activeHint?.isPendingAccent;
   const activeKey = isFinished ? '' : (activeHint?.nextKey || '');
   
-  const getActiveFinger = (keyChar: string): Finger | null => {
-    if (!keyChar) return null;
-    if (keyChar === '\n' || keyChar === 'Enter') {
-        return Finger.RightPinky;
-    }
-    const lowerChar = keyChar.toLowerCase();
-    for (const row of KEYBOARD_ROWS) {
-      for (const key of row) {
-        if (
-          key.char.toLowerCase() === lowerChar ||
-          (key.shiftChar && key.shiftChar === keyChar) ||
-          (key.char === 'Space' && keyChar === ' ')
-        ) {
-          return key.finger;
-        }
-        if (key.code === 'Enter' && keyChar === '\n') return key.finger;
-      }
-    }
-    return null;
-  };
-
-  const activeFinger = getActiveFinger(activeKey);
-  const isEnterNext = activeKey === 'Enter';
-
-  // Determine hint position
-  const isLeftHand = activeFinger?.includes('Left');
-  const isRightHand = activeFinger?.includes('Right');
-
   const calculateStats = useCallback((): TypingStats => {
     if (finalStats) return finalStats;
 
@@ -183,28 +155,6 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
   return (
     <div className="relative flex flex-col h-full w-full px-4 pt-4 pb-0 max-w-[95%] mx-auto" onKeyDown={handleKeyDown} onKeyUp={handleKeyUp}>
       
-      {/* Floating Finger Hints */}
-      {activeFinger && !finalStats && (
-         <>
-            {isLeftHand && (
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 z-40 pointer-events-none">
-                <div className="bg-blue-100 border-2 border-blue-400 text-blue-800 px-4 py-2 rounded-xl shadow-lg animate-bounce text-center font-bold text-lg">
-                   {FINGER_NAMES_VI[activeFinger]}
-                   {isEnterNext && <div className="text-xs bg-white/50 rounded mt-1">ENTER</div>}
-                </div>
-              </div>
-            )}
-            {isRightHand && (
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 z-40 pointer-events-none">
-                <div className="bg-green-100 border-2 border-green-400 text-green-800 px-4 py-2 rounded-xl shadow-lg animate-bounce text-center font-bold text-lg">
-                   {FINGER_NAMES_VI[activeFinger]}
-                   {isEnterNext && <div className="text-xs bg-white/50 rounded mt-1">ENTER</div>}
-                </div>
-              </div>
-            )}
-         </>
-      )}
-
       {/* Removed top bar for cleaner interface */}
 
       <div className="flex flex-col gap-6 flex-grow overflow-hidden">
@@ -265,12 +215,7 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
           </div>
       </div>
 
-      <div className="mt-auto shrink-0 relative flex justify-center items-end gap-12 pb-0 transform -translate-y-[50px] transition-transform">
-        <div className="hidden xl:block relative z-20 translate-x-[50px]">
-          <HandVisuals side="left" activeFinger={isFinished ? null : activeFinger} />
-        </div>
-        
-        <div className="z-30 relative">
+      <div className="sv-lesson-guide relative shrink-0">
           {/* Vietnamese Step-by-Step Key Sequence Hint (Telex / VNI) */}
           {activeHint?.viSequence && !finalStats && (
             <div className="absolute -top-11 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap">
@@ -304,14 +249,8 @@ const TypingArea: React.FC<TypingAreaProps> = ({ lesson, inputMethod, onComplete
             </div>
           )}
 
-          <VirtualKeyboard activeChar={isFinished ? '' : activeKey} pressedKey={pressedKey} />
-        </div>
-        
-        <div className="hidden xl:block relative z-20 translate-x-[200px] -translate-y-[20px]">
-          <HandVisuals side="right" activeFinger={isFinished ? null : activeFinger} />
-        </div>
+          <KeyboardGuide target={activeKey} pressed={pressedKey} paused={paused}/>
       </div>
-
       {/* Floating Stats at Bottom Right */}
       <div className="fixed bottom-4 right-4 z-50 flex gap-2 text-xs font-mono bg-white/90 backdrop-blur p-2 rounded-xl shadow-lg border border-slate-200">
           <div className="flex flex-col items-center bg-blue-50 px-3 py-1 rounded-lg border border-blue-100">

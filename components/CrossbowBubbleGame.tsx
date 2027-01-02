@@ -1,3 +1,4 @@
+import GameCoach from './GameCoach';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -396,7 +397,7 @@ const CrossbowBubbleGame: React.FC<CrossbowBubbleGameProps> = ({
     renderer.toneMappingExposure = 1.08;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const getViewportSize = () => {
       const rect = container.getBoundingClientRect();
@@ -1318,6 +1319,7 @@ const CrossbowBubbleGame: React.FC<CrossbowBubbleGameProps> = ({
   const isUrgentTime = phase === 'playing' && hud.timeLeft <= 5.5;
 
   return (
+    <GameCoach phase={phase} mouse="aim">
     <div
       style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}
       className="relative w-full h-full overflow-hidden bg-slate-950 select-none text-slate-100"
@@ -1670,6 +1672,7 @@ const CrossbowBubbleGame: React.FC<CrossbowBubbleGameProps> = ({
         </div>
       )}
     </div>
+    </GameCoach>
   );
 };
 
